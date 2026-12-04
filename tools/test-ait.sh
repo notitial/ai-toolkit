@@ -153,7 +153,7 @@ printf 'p\n' > "$MAIN/prompts/a.prompt.md"; printf '{}\n' > "$MAIN/workspaceStor
 # za <zsh code>: accounts.zsh loaded (after ZA_PRE, when set), the fakes first on PATH (or ZA_PATH), no auth variable
 # inherited. Every output is kept in all.out, which must never hold a secret.
 za() {
-  env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY HOME="$T/home" PATH="${ZA_PATH:-$FB:$PATH}" \
+  env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u AIT_RC_OFF HOME="$T/home" PATH="${ZA_PATH:-$FB:$PATH}" \
     zsh -f -c "${ZA_PRE:-:}; source '$R/tools/accounts.zsh'; $1" < /dev/null > "$T/last.out" 2>&1
   cat "$T/last.out"; cat "$T/last.out" >> "$T/all.out"
 }
