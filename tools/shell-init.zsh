@@ -9,4 +9,5 @@ if [[ -r $_shell_init_dir/ait.zsh ]]; then source "$_shell_init_dir/ait.zsh"
 else print -u2 "shell-init.zsh: cannot read $_shell_init_dir/ait.zsh; the ait helpers are not loaded"; fi
 if [[ -r $_shell_init_dir/accounts.zsh ]]; then source "$_shell_init_dir/accounts.zsh"
 else print -u2 "shell-init.zsh: cannot read $_shell_init_dir/accounts.zsh; the account launchers are not loaded"; fi
+if [[ -r $HOME/.claude/proxy/aliases.zsh ]]; then source "$HOME/.claude/proxy/aliases.zsh"; fi   # written by /setup-proxy
 unset _shell_init_dir
