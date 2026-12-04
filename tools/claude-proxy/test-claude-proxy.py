@@ -464,7 +464,7 @@ class LifecycleTests(unittest.TestCase):
 
     def pid(self):
         with open(os.path.join(self.state, "proxy.pid")) as f:
-            return int(f.read())
+            return int(f.read().split()[0])
 
     def alive(self, pid):
         try:
@@ -500,6 +500,10 @@ class LifecycleTests(unittest.TestCase):
         rc, out, _ = self.start()
         self.assertEqual((rc, self.pid()), (0, pid))
         self.assertIn("already running", out)
+        rc, out, err = self.run_cmd("start", "--if-needed", "--port", str(self.port + 1))  # not the port it runs on
+        self.assertEqual(rc, 1)
+        self.assertIn(f"the proxy runs on port {self.port}, not {self.port + 1}", err)
+        self.assertIn(f"port {self.port})", self.run_cmd("status", "--port", str(self.port + 1))[1])
         rc, out, _ = self.start("--if-needed")  # nothing on stdout, and no second proxy
         self.assertEqual((rc, out, self.pid()), (0, "", pid))
         rc, out, _ = self.run_cmd("stop")
@@ -542,7 +546,7 @@ class LifecycleTests(unittest.TestCase):
         os.makedirs(self.state)
         pid_file = os.path.join(self.state, "proxy.pid")
         with open(pid_file, "w") as f:
-            f.write(f"{other.pid}\n")
+            f.write(f"{other.pid} {self.port}\n")
         rc, out, _ = self.status()
         self.assertEqual(rc, 1)
         self.assertIn("not running", out)
@@ -550,7 +554,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertIsNone(other.poll())  # still alive
         self.assertFalse(os.path.exists(pid_file))
         with open(pid_file, "w") as f:
-            f.write(f"{other.pid}\n")
+            f.write(f"{other.pid} {self.port}\n")
         self.assertEqual(self.start()[0], 0)  # replaces the stale file
         self.assertNotEqual(self.pid(), other.pid)
         self.assertIsNone(other.poll())
@@ -652,7 +656,7 @@ class LifecycleTests(unittest.TestCase):
         self.extra.append(stubborn)  # the pid file names a process that looks like our proxy and ignores SIGTERM
         stubborn.stdout.readline()
         with open(os.path.join(self.state, "proxy.pid"), "w") as f:
-            f.write(f"{stubborn.pid}\n")
+            f.write(f"{stubborn.pid} {self.port}\n")
         rc, out, err = self.run_cmd("undo")
         self.assertEqual(rc, 1)
         self.assertIn("did not stop; nothing was deleted", err)

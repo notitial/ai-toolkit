@@ -22,7 +22,7 @@ The script is `tools/claude-proxy/claude-proxy.py` in the repo root, as an absol
 
 ## Step 3: The port
 
-`python3 -I <script> status`: exit 0 means this proxy runs, which is fine; exit 1 with nothing on stderr means port 4010 is free; exit 1 with "not this proxy" on stderr means something else holds the port: stop and say so.
+`python3 -I <script> status`: exit 0 means this proxy runs: fine on port 4010, but on another port the aliases would fail, so stop and tell the user to run `python3 -I <script> stop` first; exit 1 with nothing on stderr means port 4010 is free; exit 1 with "not this proxy" on stderr means something else holds the port: stop and say so.
 
 ## Step 4: The names
 

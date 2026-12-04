@@ -11,6 +11,7 @@ status 400 or higher with its upstream request-id, a 502 when the upstream is un
 mid-stream), never a header or a body.
 
     python3 -I claude-proxy.py start [--port 4010] [--if-needed]    run serve detached; state is in ~/.claude/proxy/
+                                                                    (a running proxy keeps its port: stop it first to change it)
     python3 -I claude-proxy.py stop | status | logs | undo
     python3 -I claude-proxy.py serve [--port 4010] [--upstream https://api.anthropic.com]
 
@@ -265,13 +266,14 @@ def state_dir():
     return Path.home() / ".claude" / "proxy"
 
 
-def running_pid():
+def running():
+    """(pid, port) of the proxy the pid file names, or None when that process is not this script's serve"""
     try:
-        pid = int((state_dir() / "proxy.pid").read_text())
+        pid, port = map(int, (state_dir() / "proxy.pid").read_text().split())
     except (OSError, ValueError):
         return None
     r = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
-    return pid if f"{Path(__file__).resolve()} serve" in r.stdout else None
+    return (pid, port) if f"{Path(__file__).resolve()} serve" in r.stdout else None
 
 
 def port_answers(port):
@@ -289,10 +291,12 @@ def wait(cond, seconds=5):
 
 def cmd_start(args):
     """start the proxy in the background (--if-needed: quiet on stdout, and when it already runs)"""
-    pid = running_pid()
-    if pid:
+    run = running()
+    if run:
+        if run[1] != args.port:
+            return err(f"the proxy runs on port {run[1]}, not {args.port}: stop it first")
         if not args.if_needed:
-            print(f"already running (pid {pid})")
+            print(f"already running (pid {run[0]})")
         return 0
     if port_answers(args.port):
         return err(f"port {args.port} is in use by something that is not this proxy. Not touching it: stop whatever uses it and try again.")
@@ -306,7 +310,7 @@ def cmd_start(args):
                              stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.STDOUT, start_new_session=True)
     finally:
         os.close(fd)
-    (d / "proxy.pid").write_text(f"{p.pid}\n")
+    (d / "proxy.pid").write_text(f"{p.pid} {args.port}\n")
     if wait(lambda: p.poll() is not None or port_answers(args.port)) and p.poll() is None:
         print(f"started (pid {p.pid}, port {args.port}, log {d / 'proxy.log'})", file=sys.stderr if args.if_needed else sys.stdout)
         return 0
@@ -315,10 +319,11 @@ def cmd_start(args):
 
 def cmd_stop(_args):
     """stop the running proxy"""
-    pid = running_pid()
+    run = running()
+    pid = run and run[0]
     if pid:
         os.kill(pid, signal.SIGTERM)
-        if not wait(lambda: running_pid() is None):
+        if not wait(lambda: running() is None):
             return err(f"pid {pid} is still running")
     (state_dir() / "proxy.pid").unlink(missing_ok=True)  # a stale file too: the process it names is never signalled
     print("stopped" if pid else "not running")
@@ -327,11 +332,11 @@ def cmd_stop(_args):
 
 def cmd_status(args):
     """running or not, its pid and port"""
-    pid = running_pid()
-    print(f"running (pid {pid}, port {args.port})" if pid else "not running")
-    if not pid and port_answers(args.port):
+    run = running()
+    print(f"running (pid {run[0]}, port {run[1]})" if run else "not running")
+    if not run and port_answers(args.port):
         err(f"port {args.port} is in use by something that is not this proxy")
-    return 0 if pid else 1
+    return 0 if run else 1
 
 
 def cmd_logs(_args):
