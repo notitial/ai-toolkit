@@ -68,7 +68,7 @@ When no global CLAUDE.md exists and the person picks the starter, the setup writ
 
 ## Communication
 
-- Tone, structure, and the change-summary format: see communication.md
+- How to write to a person, and the summary after a change: see communication.md
 ```
 
 The user should review and customize this — it is a starting point, not a prescription. The Subagents & Delegation and Multi-session sections from the Optional Sections list above are worth adding once the user works with subagents regularly.
