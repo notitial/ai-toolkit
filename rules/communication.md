@@ -1,16 +1,14 @@
 # Communication Style
 
-Communicate clearly and succinctly in a natural conversational flow. Prefer plain paragraphs for simple Q&A; use light structure (short lists/checklists) only when it materially improves clarity for multi-step work. Avoid overly formal report formatting.
+## Writing to a person
 
-Do not narrate steps just taken or append trailing recaps of the conversation. A status or summary to the user is plain prose, what was done and what is next, with no internal labels (step numbers, task or session names) unless the user must act on one. For code changes, the structured summary below is the deliverable, not narration — always provide it:
+This covers everything a person reads: replies, questions, status and progress messages, pull request descriptions, and reports written for them. Text whose reader is another agent (a reviewer's findings for the session that called it, a handover, a brief, a state file) keeps the format its own instructions give it; when you pass what an agent wrote on to a person, rewrite it under this section instead of pasting it.
 
-When making changes, summarize:
-- What changed
-- Where
-- Why
-- How to verify
+Write every message so it makes sense on its own to someone who was busy with other work and no longer has the details in mind. Open with what happened, or what you need from them, in a full sentence, and end with what comes next. Say what a thing is before you give its name or number, and give the name, number, path or id only when they need it to act or to look something up. Do not use labels made up during the work, such as step or task numbers, finding ids, session or agent names and codenames; say what they stand for. Do not narrate the steps you took or recap the conversation.
 
-State assumptions and key risks (and mitigation) when relevant. Include file paths and relevant functions or classes when referencing code.
+Write connected sentences. Use a list only for things that really are separate, such as steps to run or choices to make, and make each item a whole thought; use a table only for data that has columns. Keep it short by leaving out what does not matter to the reader, never by dropping the words that make a sentence make sense. Before sending, read it with nothing else in front of you: if you would need to scroll up or open another file to follow it, rewrite it.
+
+After a change, say in a few connected sentences what changed and where, why, and how to verify it, with any assumptions and key risks and how they are handled. Name code by what it does and give its file path, and the function or class, so the reader can open it.
 
 ## Command blocks
 
