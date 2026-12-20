@@ -1,6 +1,6 @@
 # GitHub MCP
 
-The official [github/github-mcp-server](https://github.com/github/github-mcp-server), pinned at **v2.0.3**, run over
+The official [github/github-mcp-server](https://github.com/github/github-mcp-server), pinned at **v2.4.1**, run over
 stdio in every session (user scope). macOS on Apple silicon only: the launcher reads the token from the Keychain and
 the install fetches the Darwin arm64 build.
 
@@ -98,13 +98,13 @@ deliberately not in `hooks/`, which `/setup-toolkit` symlinks into `~/.claude/ho
      size) and warns when `draft` goes to false, which marks the PR ready and starts the automatic paid review (allowed:
      the guard cannot see CI, so the claude-review-loop skill holds the agent to green checks first).
      Merge, closing and re-basing stay with you;
-   - lets `issue_write` (`create`, `update`) through in the write repos, with only the arguments of its v2.0.3 schema
-     and values of the right type. A state change asks: it closes or reopens an issue, and the same call closes or
+   - lets `issue_write` (`create`, `update`) through in the write repos, with only the arguments the guard
+     knows (v2.4.1 added `status`, which is refused) and values of the right type. A state change asks: it closes or reopens an issue, and the same call closes or
      reopens a PR, which `update_pull_request` denies. Assignees ask too (assigning Copilot starts a paid
      coding-agent run), and so do `state_reason` and `duplicate_of`, a parent on an `update` (it can move the
      issue), and `@claude` in the title or body. A named parent repo (`parent_owner`/`parent_repo`) must be a write
      repo. The ask shows the fields it sets, cut like
-     `update_pull_request`'s. v2.0.3 has no issue delete or transfer;
+     `update_pull_request`'s. v2.4.1 has no issue delete or transfer;
    - lets `sub_issue_write` add and reorder sub-issues, and asks on `remove` and on `replace_parent: true` (a move
      away from the current parent, which can sit in another repo);
    - lets `label_write` create and update labels (a rename included), and asks on `delete`, which strips the label
@@ -151,7 +151,7 @@ deliberately not in `hooks/`, which `/setup-toolkit` symlinks into `~/.claude/ho
 | ask | `actions_run_trigger` (re-run, re-run failed, cancel, dispatch), in repos of the write owners only (hook) |
 | deny | `merge_pull_request`, `push_files`, `create_or_update_file`, `delete_file`, `create_branch`, `fork_repository`, `create_repository`, `delete_repository`, `update_issue_comment`, `update_pull_request_branch`, `pull_request_review_write`, `add_comment_to_pending_review`, `create_repository_ruleset`, `custom_properties_write`; `actions_run_trigger` log deletion, and unknown methods and arguments of the four issue and Project writes (hook) |
 
-v2.0.3 has no tool for Actions variables or secret names; its `secret_protection` toolset is secret-scanning alerts.
+v2.4.1 has no tool for Actions variables or secret names; its `secret_protection` toolset is secret-scanning alerts.
 
 ## Install (you, in your own terminal)
 
@@ -164,7 +164,7 @@ Download, verify the checksum and the build attestation, and put the binary in t
 needs `gh` installed and logged in; the subshell keeps your terminal in its folder:
 
 ```
-gh auth status >/dev/null && ( D=$(mktemp -d) && cd "$D" && gh release download v2.0.3 -R github/github-mcp-server -p github-mcp-server_Darwin_arm64.tar.gz -p github-mcp-server_2.0.3_checksums.txt && shasum -a 256 -c --ignore-missing github-mcp-server_2.0.3_checksums.txt && gh attestation verify github-mcp-server_Darwin_arm64.tar.gz -R github/github-mcp-server && tar -xzf github-mcp-server_Darwin_arm64.tar.gz github-mcp-server && install -d -m 0755 <checkout>/tools/github-mcp/bin && install -m 0755 github-mcp-server <checkout>/tools/github-mcp/bin/github-mcp-server && <checkout>/tools/github-mcp/bin/github-mcp-server --version )
+gh auth status >/dev/null && ( D=$(mktemp -d) && cd "$D" && gh release download v2.4.1 -R github/github-mcp-server -p github-mcp-server_Darwin_arm64.tar.gz -p github-mcp-server_2.4.1_checksums.txt && shasum -a 256 -c --ignore-missing github-mcp-server_2.4.1_checksums.txt && gh attestation verify github-mcp-server_Darwin_arm64.tar.gz -R github/github-mcp-server && tar -xzf github-mcp-server_Darwin_arm64.tar.gz github-mcp-server && install -d -m 0755 <checkout>/tools/github-mcp/bin && install -m 0755 github-mcp-server <checkout>/tools/github-mcp/bin/github-mcp-server && <checkout>/tools/github-mcp/bin/github-mcp-server --version )
 ```
 
 Check it against the committed pin, which names this tag:
@@ -236,8 +236,9 @@ if that text is missing or the GitHub API fails, the run fails, so a change show
 
 An upgrade repeats the download with the new tag and records the new hash in `server.sha256` in the same PR, after
 re-reading the tool snapshots
-(`pkg/github/__toolsnaps__/*.snap`) for renamed tools and new `method` values. A renamed tool or a new `method` value
-needs a `launch` and `guard.sh` change in the same PR, then the merge and the pull; the new binary goes into `bin/`
+(`pkg/github/__toolsnaps__/*.snap`) for renamed tools, new `method` values and new arguments (above all on
+`create_pull_request`, `add_issue_comment` and `add_reply_to_pull_request_comment`, whose arguments the guard does not
+list). A renamed tool, a new `method` value or a new argument on those three needs a `launch` and `guard.sh` change in the same PR, then the merge and the pull; the new binary goes into `bin/`
 (Install). Until the pin and the binary agree, the launcher refuses to start.
 
 ## Token rotation
