@@ -31,8 +31,8 @@ masked, and that by Claude Code's own masking. That makes it something a person 
 - **The source lives in `tools/overview/plugin`, outside `skills/` and outside the install roster.** Its tests run as
   the `overview` suite of `tools/test-all.sh` (`tools/overview/test.sh`): the node specs, `claude plugin validate` and
   `claude plugin test`. It needs Node 22.18 or later and the claude CLI; without either the suite reports a skip, and
-  the CI Tool Checks job installs both (the CLI at the version `tools/claude-review/reviewer/package.json` pins) and
-  fails when the suite did not pass.
+  the CI Tool Checks job installs both (the CLI from the lockfile in `tools/claude-review/reviewer`), and with `CI` set
+  the suite fails instead of skipping.
 - **It is loaded by one link,** `~/.claude/skills/overview` to `<checkout>/tools/overview/plugin`, under the setup
   skill's existing link rule: nothing there gets the link, a plain folder or another link is reported as a conflict and
   never overwritten.
@@ -56,8 +56,8 @@ masked, and that by Claude Code's own masking. That makes it something a person 
   call, and a different default would be a one-line change to the question.
 - A pull updates the plugin for everyone who linked it. A change to what it sends needs the README and the setup
   question changed in the same commit.
-- `tools/test-all.sh` gains a second way to show a skip (a suite that exits 77), and CI must check that this suite did
-  not skip, since a missing tool is otherwise a quiet pass.
+- `tools/test-all.sh` gains a second way to show a skip (a suite that exits 77). This suite never does so in CI, where a
+  missing tool would otherwise be a quiet pass.
 - The plugin format and `claude plugin test` are young; a Claude Code update can break the suite, and the pinned CLI
   version is what keeps that visible in a bump PR and not in an unrelated one.
 - A machine that already has a plain folder at `~/.claude/skills/overview` sees a conflict, never an overwrite; the

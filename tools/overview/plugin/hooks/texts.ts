@@ -2,7 +2,7 @@
 import type { From, Item } from './rules.ts'
 
 // One rule for both writers of rows: a row with this opening (ASK in rules.ts) is left out of the click message.
-const NO_APPROVAL = 'Never write a row that states or asks for an approval, readiness to merge or a finished mark: for a question or an approval, write "Answer the question in the chat about <topic>".'
+const NO_APPROVAL = 'Never write a row that states or asks for an approval, readiness to merge or a sign-off: for a question or an approval, write "Answer the question in the chat about <topic>".'
 
 export const RULES = `You keep the overview of one chat between a person and Claude, a coding agent. After each of Claude's turns you get the open rows, the message that started the turn, and everything Claude wrote in that turn. Answer with what changes.
 
