@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { fake, HOME, T0 } from '../test/fake.ts'
 import { hear, resetCheck, turnEnd } from './check.ts'
-import { parseDoc } from './rules.ts'
+import type { Item } from './rules.ts'
+import { apply, parseDoc, REPEAT_MS } from './rules.ts'
 import { getView } from './store.ts'
 import { clicked, COMMAND, SCREEN, TOOL, WHY } from './texts.ts'
 import { clickedRow, ended, heard, openDoc, sync, overview, useTool } from './view.ts'
@@ -45,6 +46,12 @@ test('/overview prints every section that has rows, without aged ones', async ()
   assert.equal(await overview(f.$, PERSON, ''), SCREEN.nothing)
 })
 
+test('/overview prints a row that holds a link so that Markdown draws none, and leaves every other bracket', async () => {
+  const f = fake()
+  f.file(P(), list([item('t1', 'Read [the plan](https://evil.example) and ![x](y) [z] (now) <vscode://x/y>')]))
+  assert.equal(await overview(f.$, PERSON, ''), '○ Read [the plan] (https://evil.example) and ![x] (y) [z] (now) ‹vscode://x/y>')
+})
+
 test('/overview on replaces an overview that cannot be read', async () => {
   const f = fake()
   f.file(P(), 'not json')
@@ -63,9 +70,11 @@ test('clicks reach the agent as one message of the plugin, after the last click,
   await sync(f.$)
   await clickedRow(f.$)
   await clickedRow(f.$)
-  assert.equal(f.h.timers.length, 2)
+  assert.deepEqual(f.h.timers.map(t => t.at - T0), [12_000, 12_000])
+  const [reload, merge, news] = docOf(f)!.items as [Item, Item, Item]
   await f.timers()
-  assert.deepEqual(f.h.submitted, [{ text: clicked(['Reload each VS Code window', 'Old news'], ['Merge PR 11']) }])
+  assert.deepEqual(f.h.submitted, [{ text: clicked([reload, news], [merge]) }])
+  assert.doesNotMatch(JSON.stringify(f.h.submitted), /Reload|Old news|Merge PR 11/)
   assert.deepEqual(docOf(f)?.items.map(i => i.known), ['done', 'open', 'done'])
   await clickedRow(f.$)
   await f.timers()
@@ -98,12 +107,13 @@ test('a click message that did not enter is owed again, and goes with the next o
     const f = fake()
     f.file(P(), list([item('t1', 'Reload', { done: { by: 'you', at: T0 } }), item('t2', 'Merge PR 11', { known: 'done' })]))
     await sync(f.$)
+    const [reload, merge] = docOf(f)!.items as [Item, Item]
     f.h.submits.push(end)
     for (let i = 0; i < 2; i++) {
       await clickedRow(f.$)
       await f.timers()
     }
-    assert.deepEqual(f.h.submitted, Array(2).fill({ text: clicked(['Reload'], ['Merge PR 11']) }))
+    assert.deepEqual(f.h.submitted, Array(2).fill({ text: clicked([reload], [merge]) }))
     assert.deepEqual(docOf(f)?.items.map(i => i.known), ['done', 'open'])
   }
 })
@@ -135,7 +145,10 @@ test("the agent's tool: the main agent only, on this chat's file, masked; the tu
   assert.deepEqual(await useTool(f.$, { tool: 'mcp__overview__overview', agentId: 'a1', add: [{ kind: 'note', text: 'x' }] }), { deny: TOOL.subagent })
   for (const bad of [{ add: 'x' }, { add: [{ kind: 'note', text: 5 }] }, { update: [{ id: 't1' }] }, { close: [1] }, { add: [null] }, { add: [{ kind: 'you', text: 'x', doc: 5 }] }, { update: [{ id: 't1', text: 'x', doc: null }] }]) assert.deepEqual(await useTool(f.$, bad), { deny: TOOL.bad }, JSON.stringify(bad))
   const key = `sk-${'S3CRET'.repeat(5)}`
-  const r = await useTool(f.$, { add: [{ kind: 'wait', text: `Waiting for CI with ${key}` }], close: ['t1', 't7'] })
+  assert.deepEqual(await useTool(f.$, { add: [{ kind: 'wait', text: 'x'.repeat(100_001) }] }), { deny: TOOL.bad })
+  // Spaces fold away after the mask, so a text cut before it would show half a key here.
+  const padded = `Waiting for CI with ${' '.repeat(9_970)}${key}`
+  const r = await useTool(f.$, { add: [{ kind: 'wait', text: padded }], close: ['t1', 't7'] })
   assert.deepEqual(r, { result: TOOL.answer([{ id: 't10', kind: 'wait', text: 'Waiting for CI with [REDACTED]', at: T0 }], ['t7']) })
   assert.deepEqual(docOf(f)?.items.map(i => [i.id, i.done?.by, i.set?.by]), [['t1', 'agent', undefined], ['t10', undefined, 'agent']])
   hear({ origin: PERSON, text: 'go on' })
@@ -156,7 +169,7 @@ test('/clear while a check runs: it lands in the old chat, then the open "you" i
   // The first event under the new id starts the copy while the check still waits for its answer.
   let copying: Promise<void> = Promise.resolve()
   f.h.answers.push(async () => {
-    ended('clear')
+    await ended(f.$, 'clear')
     f.h.sid = NEW
     await sync(f.$)
     copying = f.timers()
@@ -179,7 +192,7 @@ test("after /clear the old chat's messages are forgotten: the new chat's check n
   const f = fake()
   await sync(f.$)
   hear({ origin: PERSON, text: 'old chat words' })
-  ended('clear')
+  await ended(f.$, 'clear')
   f.h.sid = NEW
   await sync(f.$)
   await f.timers()
@@ -208,7 +221,7 @@ test('/overview off, then /clear while the old check still waits: the new chat i
   const old = f.timers()
   await new Promise(r => setImmediate(r))
   assert.equal(await overview(f.$, PERSON, 'off'), COMMAND.off)
-  ended('clear')
+  await ended(f.$, 'clear')
   f.h.sid = NEW
   await sync(f.$)
   // The copy runs beside the old check, as the engine's timers do; the new chat's turn ends once its first step landed.
@@ -242,7 +255,7 @@ test("/clear while the old check waits: the new chat's /overview on is not undon
   const old = f.timers()
   for (let i = 0; i < 100 && f.h.prompts.length === 0; i++) await new Promise(r => setImmediate(r))
   f.file(P(), list([item('t1', 'Merge PR 11')], { off: true }))
-  ended('clear')
+  await ended(f.$, 'clear')
   f.h.sid = NEW
   await sync(f.$)
   const copying = f.timers()
@@ -359,6 +372,91 @@ test('sending stops and starts again in the middle of a turn, while the check of
   }
 })
 
+test('a check that starts while /overview off is being written sends nothing', async () => {
+  const f = fake()
+  await live(f, 'one', 'first')
+  const write = f.$.fs.write
+  f.$.fs.write = async (...a: Parameters<typeof write>) => {
+    // The check of the turn before runs whole, with the file still on.
+    f.$.fs.write = write
+    await f.timers()
+    return write(...a)
+  }
+  f.h.answers.push(NOTHING)
+  await overview(f.$, PERSON, 'off')
+  assert.deepEqual([f.h.prompts.length, docOf(f)?.off], [0, true])
+})
+
+test('a turn that ends while /overview off is being written is not sent either, though its check read the file before', async () => {
+  const f = fake()
+  await sync(f.$)
+  const [write, messages] = [f.$.fs.write, f.$.session.messages]
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  let check: Promise<void> = Promise.resolve()
+  f.$.fs.write = async (...a: Parameters<typeof write>) => {
+    f.$.fs.write = write
+    await live(f, 'one', 'first')
+    // Its check has read the file, still on, once it asks for the transcript.
+    const reached = new Promise<void>(r => (f.$.session.messages = async (...m: Parameters<typeof messages>) => (r(), await held, messages(...m))))
+    check = f.timers()
+    await reached
+    return write(...a)
+  }
+  f.h.answers.push(NOTHING)
+  await overview(f.$, PERSON, 'off')
+  release()
+  await check
+  assert.deepEqual([f.h.prompts.length, docOf(f)?.off], [0, true])
+})
+
+test('/overview off is written even when the check cannot forget', async () => {
+  const f = fake()
+  await sync(f.$)
+  const set = f.$.state.set
+  let n = 0
+  f.$.state.set = async (...a: Parameters<typeof set>) => {
+    if (a[0].key === 'cursor' && n++ === 0) throw new Error('no')
+    return set(...a)
+  }
+  assert.equal(await overview(f.$, PERSON, 'off'), COMMAND.off)
+  assert.equal(docOf(f)?.off, true)
+})
+
+test("/clear keeps an off choice right after a plugin reload, and when the old chat's file cannot be read", async () => {
+  // A reload empties the module's memory and leaves the kept view: a new copy of the module stands for it.
+  const f = fake()
+  f.file(P(), list([], { off: true }))
+  await sync(f.$)
+  const again: typeof import('./view.ts') = await import(`./view.ts?${'reloaded'}`)
+  await again.ended(f.$, 'clear')
+  f.h.sid = NEW
+  await again.sync(f.$)
+  await f.timers()
+  assert.equal(docOf(f, NEW)?.off, true)
+  const g = fake()
+  g.file(P(), 'not json')
+  await sync(g.$)
+  await ended(g.$, 'clear')
+  g.h.sid = NEW
+  await sync(g.$)
+  await g.timers()
+  assert.equal(docOf(g, NEW)?.off, true)
+})
+
+test("a row the small model wrote stays its own when the agent only links a document to it, and the check cannot close it for a while", async () => {
+  const f = fake()
+  f.file(P(), list([item('t1', 'Read the plan')]))
+  f.file('/w/plan.md', 'x')
+  f.say('assistant', '', [{ tool: 'Write', input: { file_path: '/w/plan.md' } }])
+  await useTool(f.$, { update: [{ id: 't1', text: 'Read the plan', doc: '/w/plan.md' }] })
+  assert.deepEqual([docOf(f)?.items[0]?.doc, docOf(f)?.items[0]?.set], ['/w/plan.md', { by: 'claude', at: T0 }])
+  assert.equal(apply(docOf(f)!, { add: [], done: ['t1'] }, T0 + 1).doc.items[0]?.done, undefined)
+  assert.equal(apply(docOf(f)!, { add: [], done: ['t1'] }, T0 + REPEAT_MS).doc.items[0]?.done?.by, 'claude')
+  await useTool(f.$, { update: [{ id: 't1', text: 'Read the export plan' }] })
+  assert.equal(docOf(f)?.items[0]?.set?.by, 'agent')
+})
+
 test('a message whose turn ended while the overview was off starts nothing in a later check', async () => {
   const f = fake()
   await heard(f.$, { origin: PERSON, text: 'two' })
@@ -377,7 +475,7 @@ test('a sync before the new chat id shows keeps the copy for it', async () => {
   const f = fake()
   f.file(P(), list([item('t1', 'Merge PR 11')]))
   await sync(f.$)
-  ended('clear')
+  await ended(f.$, 'clear')
   await sync(f.$)
   f.h.sid = NEW
   await sync(f.$)
@@ -389,7 +487,7 @@ test('a resume brings nothing: each chat shows its own list', async () => {
   const f = fake()
   f.file(P(), list([item('t1', 'Merge PR 11')]))
   await sync(f.$)
-  ended('resume')
+  await ended(f.$, 'resume')
   f.h.sid = NEW
   await sync(f.$)
   await f.timers()
@@ -409,13 +507,15 @@ test("a tick left by a plugin reload is made final at the next sync, in its own 
 
 test("the agent's tool links a document it wrote in this chat, on a \"you\" row; any other is left out and named in the answer", async () => {
   const f = fake()
-  f.file(P(), list([item('t1', 'Look at the draft')]))
+  f.file(P(), list([item('t1', 'Look at the draft'), { ...item('t2', 'Waiting for CI'), kind: 'wait' }]))
   for (const p of ['/w/plan.md', '/w/a.html', '/w/mine.md']) f.file(p, 'x')
   f.say('assistant', '', ['/w/plan.md', '/w/a.html', '/w/gone.md'].map(file_path => ({ tool: 'Write', input: { file_path } })))
   const r: any = await useTool(f.$, { add: [{ kind: 'you', text: 'Read the plan', doc: '/w/plan.md' }, { kind: 'you', text: 'Read mine', doc: '/w/mine.md' }, { kind: 'you', text: 'Read gone', doc: '/w/gone.md' },
-    { kind: 'note', text: 'The plan is written', doc: '/w/plan.md' }], update: [{ id: 't1', text: 'Pick a draft', doc: '/w/a.html' }] })
-  assert.deepEqual(docOf(f)?.items.map(i => [i.text, i.doc]), [['Pick a draft', '/w/a.html'], ['Read the plan', '/w/plan.md'], ['Read mine', undefined], ['Read gone', undefined], ['The plan is written', undefined]])
-  for (const p of ['/w/mine.md', '/w/gone.md', '/w/plan.md']) assert.ok(r.result.split('\n')[0].includes(JSON.stringify(p)), p)
+    { kind: 'note', text: 'The plan is written', doc: '/w/plan.md' }], update: [{ id: 't1', text: 'Pick a draft', doc: '/w/a.html' }, { id: 't2', text: 'Waiting for the build', doc: '/w/a.html' }] })
+  assert.deepEqual(docOf(f)?.items.map(i => [i.text, i.doc]), [['Pick a draft', '/w/a.html'], ['Waiting for the build', undefined], ['Read the plan', '/w/plan.md'], ['Read mine', undefined], ['Read gone', undefined], ['The plan is written', undefined]])
+  const [line] = r.result.split('\n')
+  assert.ok(line.startsWith('Not linked: '), line)
+  for (const p of ['/w/mine.md', '/w/gone.md', '/w/plan.md', '/w/a.html']) assert.ok(line.includes(JSON.stringify(p)), p)
 })
 
 test('a press on a document: HTML goes to the browser, Markdown to VS Code; what is no plain file of these two kinds runs nothing', async () => {
@@ -424,7 +524,7 @@ test('a press on a document: HTML goes to the browser, Markdown to VS Code; what
   f.h.links.add('/w/link.html')
   await openDoc(f.$, '/w/a plan.md')
   await openDoc(f.$, '/w/Draft.HTML')
-  assert.deepEqual([f.h.runs, f.h.toasts], [[['open', '-b', 'com.microsoft.VSCode', '/w/a plan.md'], ['open', '/w/Draft.HTML']], []])
+  assert.deepEqual([f.h.runs, f.h.toasts], [[['/usr/bin/open', '-b', 'com.microsoft.VSCode', '/w/a plan.md'], ['/usr/bin/open', '/w/Draft.HTML']], []])
   for (const p of ['/w/link.html', '/w/gone.md', '/w/run.command', '/w/a.code-workspace', '-a.html', 'https://evil.example/a.html', '/w/../w/Draft.HTML']) await openDoc(f.$, p)
   assert.deepEqual([f.h.runs.length, f.h.toasts], [2, Array(7).fill(SCREEN.unopened)])
   for (const exit of [1, undefined]) {

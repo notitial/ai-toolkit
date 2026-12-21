@@ -29,8 +29,8 @@ masked, and that by Claude Code's own masking. That makes it something a person 
 ## Decision
 
 - **The source lives in `tools/overview/plugin`, outside `skills/` and outside the install roster.** Its tests run as
-  the `overview` suite of `tools/test-all.sh` (`tools/overview/test.sh`): the node specs, `claude plugin validate` and
-  `claude plugin test`. It needs Node 22.18 or later and the claude CLI; without either the suite reports a skip, and
+  the `overview` suite of `tools/test-all.sh` (`tools/overview/test.sh`): the node specs, `claude plugin validate` with
+  its type errors, and `claude plugin test`. It needs Node 22.18 or later and the claude CLI; without either the suite reports a skip, and
   the CI Tool Checks job installs both (the CLI from the lockfile in `tools/claude-review/reviewer`), and with `CI` set
   the suite fails instead of skipping.
 - **It is loaded by one link,** `~/.claude/skills/overview` to `<checkout>/tools/overview/plugin`, under the setup
@@ -45,8 +45,8 @@ masked, and that by Claude Code's own masking. That makes it something a person 
   live checkout. The skill reports the overview as removed only once the link is gone.
 - **Removing it deletes only the link.** The saved lists stay in `~/.claude/overview`, and the setup report says where.
   `/cleanup-claude` removes the link as it does every link into the checkout, and now the remembered no as well.
-- **`install-copies.sh status` is silent about it** unless the link exists and points somewhere other than this
-  checkout's plugin.
+- **`install-copies.sh status` is silent about it** unless the link exists and leads nowhere, or somewhere
+  other than this checkout's plugin.
 - **A fixed instruction in the chat's system prompt keeps the rows current,** wherever the overview tool is offered. It
   holds nothing of the chat, so the prompt cache holds. A reminder sent every hour was the other way: it would start a
   turn, and so cost usage, in a chat where nothing happened. A reload button in the pane covers the moment a row looks

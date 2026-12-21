@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { fake, HOME } from '../test/fake.ts'
 import { drop, hear, leave, resetCheck, toolUsed, turnEnd, why } from './check.ts'
-import { DAY_MS, parseDoc } from './rules.ts'
+import { DAY_MS, empty, parseDoc } from './rules.ts'
 
 const SID = 'sid-00000001'
 const P = `${HOME}/.claude/overview/${SID}.json`
@@ -106,7 +106,7 @@ test('what Claude wrote before an echo reaches the model even when the agent kee
 
 test('why: each reason, as the list shows it', async () => {
   const f = setup()
-  const d = { v: 1 as const, n: 0, items: [] }
+  const d = empty()
   assert.equal(await why(f.$, SID, d), undefined)
   assert.equal(await why(f.$, 'bad id', d), 'badId')
   f.h.dataRules = undefined
@@ -250,6 +250,15 @@ test('a secret across the cut is masked whole before the cut, also in an item th
   assert.deepEqual(doc(f)?.items.map(i => i.text), ['Rotate [REDACTED]'])
 })
 
+test('a secret that only masking brings into the part that is sent is still masked whole', async () => {
+  const f = setup()
+  const key = (n: number) => `sk-${'S3CRET'.repeat(n)}`
+  f.h.answers.push(ans())
+  // 19,990 characters that mask down to a few, then a key across what was once cut before the mask.
+  await f.turn(`${key(3331)} ${key(5)}`, 'ok')
+  assert.doesNotMatch(f.h.prompts[0]!, /S3CRET|sk-/)
+})
+
 test('a deny is asked once more; a second one falls back to the final answer and a new cursor', async () => {
   const f = setup()
   f.h.answers.push(ans(), ans(), ans())
@@ -258,7 +267,8 @@ test('a deny is asked once more; a second one falls back to the final answer and
   f.say('assistant', 'between')
   const t = f.h.now
   await f.turn('two', 'second')
-  assert.equal(f.h.now - t, 500)
+  // Half a second, and the 1 ms after which a check starts.
+  assert.equal(f.h.now - t, 501)
   assert.match(f.h.prompts[1]!, /<claude_wrote>\nbetween\n\nsecond\n/)
   f.say('assistant', 'lost row')
   f.h.denies = 2
@@ -324,7 +334,7 @@ test('a document: offered by name when the main agent wrote it in this chat with
 })
 
 test('a document whose name only ends another file\'s name in the text is not offered; after a folder, a quote or a bracket it is', async () => {
-  for (const [said, isOffered] of [['See data.md', false], ['See my-a.md', false], ['See x_a.md', false], ['See v1.a.md', false], ['See /w/a.md', true], ['See `a.md`', true], ['See data.md and (a.md)', true], ['a.md', true]] as const) {
+  for (const [said, isOffered] of [['See data.md', false], ['See my-a.md', false], ['See x_a.md', false], ['See v1.a.md', false], ['See b+a.md', false], ['See /w/a.md', true], ['See `a.md`', true], ['See data.md and (a.md)', true], ['a.md', true]] as const) {
     resetCheck()
     const f = setup()
     f.file('/w/a.md', 'x')
@@ -423,6 +433,68 @@ test('after a failed check, or one that was not saved, the next turn is read by 
     assert.match(f.h.prompts.at(-1)!, /unread text[\s\S]*third/, name)
     assert.match(f.h.prompts.at(-1)!, /<starting_message from="person">\ntwo\n/, name)
   }
+})
+
+test("a check that fails outside the model call keeps the person's messages too: a file that cannot be read before or after it, a transcript that cannot be read", async () => {
+  const good = JSON.stringify({ v: 1, n: 0, items: [] })
+  for (const [name, spoil] of [
+    ['unreadable before', (f: F) => void f.file(P, 'not json')],
+    ['unreadable after', (f: F) => void f.h.answers.push(() => (f.file(P, 'not json'), ans()))],
+    ['no transcript', (f: F) => { const m = f.$.session.messages; f.$.session.messages = async () => { f.$.session.messages = m; throw new Error('gone') } }],
+  ] as const) {
+    resetCheck()
+    const f = setup()
+    f.file(P, good)
+    f.h.answers.push(ans())
+    await f.turn('one', 'first')
+    hear({ origin: PERSON, text: 'two' })
+    f.say('assistant', 'unread text')
+    await turnEnd(f.$, { reason: 'answer' }, 'unread text', f.landed)
+    spoil(f)
+    await f.timers()
+    if (name !== 'no transcript') f.file(P, good)
+    else assert.equal(doc(f)?.late, 'check')
+    const n = f.h.prompts.length
+    toolUsed()
+    f.h.answers.push(ans())
+    await f.turn('three', 'third')
+    assert.equal(f.h.prompts.length, n + 1, name)
+    assert.match(f.h.prompts.at(-1)!, /<starting_message from="person">\ntwo\n[\s\S]*<person_also_wrote>\nthree\n[\s\S]*unread text[\s\S]*third/, name)
+  }
+})
+
+test('a cursor that cannot be moved is still a check that landed: its rows are drawn and the next turn the agent kept calls no model', async () => {
+  const f = setup()
+  const set = f.$.state.set
+  f.$.state.set = async (...a: Parameters<typeof set>) => {
+    if (a[0].key === 'cursor') throw new Error('no')
+    return set(...a)
+  }
+  f.h.answers.push(ans(['Merge PR 11']))
+  await f.turn('one', 'first')
+  assert.deepEqual(f.lands, [{ sid: SID, added: ['t1'] }])
+  toolUsed()
+  await f.turn('two', 'second')
+  assert.equal(f.h.prompts.length, 1)
+})
+
+test('a result that cannot be drawn is still a check that landed: its messages are not sent again', async () => {
+  const f = setup()
+  f.h.answers.push(ans(), ans())
+  hear({ origin: PERSON, text: 'one' })
+  f.say('assistant', 'first')
+  await turnEnd(f.$, { reason: 'answer' }, 'first', async () => { throw new Error('not drawn') })
+  await f.timers()
+  await f.turn('two', 'second')
+  assert.doesNotMatch(f.h.prompts[1]!, /\none\n/)
+})
+
+test('an open row that holds a secret is masked again on its way to the model', async () => {
+  const f = setup()
+  f.file(P, JSON.stringify({ v: 1, n: 1, items: [{ id: 't1', kind: 'you', text: `Rotate sk-${'S3CRET'.repeat(5)}`, at: f.h.now }] }))
+  f.h.answers.push(ans())
+  await f.turn('one', 'first')
+  assert.match(f.h.prompts[0]!, /\) Rotate \[REDACTED\]\n/)
 })
 
 test('a check of the old chat that fails after /clear leaves the new chat alone: a turn the agent kept there calls no model', async () => {
