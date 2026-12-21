@@ -1,5 +1,5 @@
 // Where a chat's overview is kept and how it is read and written; every $.state key.
-import type { Cursor, Fx, Seat, View } from '../types/index.d.ts'
+import type { Cursor, Fx, Reload, Seat, View } from '../types/index.d.ts'
 import type { Doc } from './rules.ts'
 import { empty, isPath, parseDoc } from './rules.ts'
 
@@ -75,6 +75,7 @@ const SEAT = { plugin: 'overview', key: 'seat' } as const
 const SHOW_DONE = { plugin: 'overview', key: 'showDone' } as const
 const CURSOR = { plugin: 'overview', key: 'cursor' } as const
 const MINUTE = { plugin: 'overview', key: 'minute' } as const
+const RELOAD = { plugin: 'overview', key: 'reload' } as const
 
 // A read-modify-write that lands only if nobody wrote in between, tried three times; undefined when it never landed.
 async function patch<T>(get: () => Promise<{ value?: T; version: number }>, set: (v: T, n: number) => Promise<{ isSet?: boolean }>, start: T, f: (v: T) => T): Promise<T | undefined> {
@@ -117,6 +118,12 @@ export function getMinute($: any): Promise<unknown> {
 }
 export function setMinute($: any, at: number): Promise<unknown> {
   return $.state.set(MINUTE, at)
+}
+export async function getReload($: any): Promise<Reload> {
+  return (await $.state.get(RELOAD)).value ?? null
+}
+export function setReload($: any, r: Reload): Promise<unknown> {
+  return $.state.set(RELOAD, r)
 }
 // The last transcript row a landed check has read, kept with the conversation: back after a window reload, gone after /clear.
 export async function getCursor($: any): Promise<Cursor> {

@@ -4,8 +4,8 @@ import type { Fx } from '../types/index.d.ts'
 import type { Doc, Edit, Item } from './rules.ts'
 import { agentEdit, carry, empty, isDoc, isFresh, markTold, owed, tick, whoFrom } from './rules.ts'
 import { docsWritten, drop, hear, idle, leave, toolUsed, why } from './check.ts'
-import { getFx, getView, isFile, isSid, patchFx, patchSeat, readDoc, setView, overviewDir, update } from './store.ts'
-import { clicked, COMMAND, SCREEN, TOOL, WHY } from './texts.ts'
+import { getFx, getReload, getView, isFile, isSid, patchFx, patchSeat, readDoc, setReload, setView, overviewDir, update } from './store.ts'
+import { clicked, COMMAND, RELOAD, SCREEN, TOOL, WHY } from './texts.ts'
 
 export const PANE = 'overview'
 // The person's clicks reach the agent as one message, this long after the last of them.
@@ -102,6 +102,26 @@ export async function clickedRow($: any, of?: string): Promise<void> {
   })
 }
 
+// The person pressed reload: the chat's agent is asked to check its rows, once until that turn ends. The mark is given up after RELOAD_MS, in case the end is never heard.
+const RELOAD_MS = 600_000
+export async function isReloading($: any, now: number): Promise<boolean> {
+  const r = await getReload($)
+  return r !== null && r.sid === (await getView($))?.sid && now - r.at < RELOAD_MS
+}
+export async function reload($: any): Promise<void> {
+  const [v, now] = [await getView($), await $.clock.now()]
+  if (v === undefined || isOff(v.why) || (await isReloading($, now))) return
+  await setReload($, { sid: v.sid, at: now })
+  const sent = await $.prompt.submit({ text: RELOAD }).catch(() => undefined)
+  if (sent === undefined || sent.drop !== undefined) await setReload($, null)
+}
+// turn.start and turn.complete of the main loop: the turn that carries the reload's message is known by its text, and its end by its id.
+export async function reloadTurn($: any, e: { turnId: string; text?: string }): Promise<void> {
+  const r = await getReload($)
+  if (r === null) return
+  if (e.text === undefined ? r.turnId === e.turnId : e.text.includes(RELOAD)) await setReload($, e.text === undefined ? null : { ...r, turnId: e.turnId })
+}
+
 // A press on a row's document: an HTML file goes to the browser, a Markdown file to the running VS Code (which shows its preview when the person's settings say
 // so); the `code` command would start a second copy of the app first. Any other path, or one where no plain file stands, opens nothing.
 export async function openDoc($: any, p: string): Promise<void> {
@@ -156,7 +176,7 @@ export async function hide($: any): Promise<void> {
   await patchSeat($, s => ({ ...s, isUp: false }))
 }
 
-// The overview as text: Needs you first, then each section that has rows.
+// The overview as text: what needs the person first, then each section that has rows.
 function asText(d: Doc, now: number): string {
   const sections = (['work', 'wait', 'note'] as const).flatMap(k => ((rows: Item[]) => (rows.length === 0 ? [] : [`${SCREEN.heads[k]}:`, ...rows.map(i => `• ${i.text}`)]))(open(d, k, now)))
   return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].join('\n') || SCREEN.nothing

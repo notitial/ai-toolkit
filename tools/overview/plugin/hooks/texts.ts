@@ -4,6 +4,18 @@ import type { From, Item } from './rules.ts'
 // One rule for both writers of rows: a row with this opening (ASK in rules.ts) is left out of the click message.
 const NO_APPROVAL = 'Never write a row that states or asks for an approval, readiness to merge or a sign-off: for a question or an approval, write "Answer the question in the chat about <topic>".'
 
+// Whose work a chat lists, for both writers of rows.
+const OWN = 'List only this chat\'s own work: when another session owns the work, that session lists what it needs from the person.'
+
+// The standing instruction in the chat's system prompt (a prompt.compose hook), sent as it stands: it holds no row and nothing that changes, so the prompt cache holds.
+export const SECTION = {
+  id: 'overview:keep',
+  scope: 'session',
+  text: `# Chat overview
+
+The person reads this chat's overview, the pane beside the chat, to see where things stand. Keep its rows current with the overview tool: add a row when work starts or the person must act, and close a row in the same turn you report its result. ${OWN} Do not write to the person about the overview itself. When the tool answers that the overview is off, leave it. Only the chat's own agent keeps it, never a subagent.`,
+} as const
+
 export const RULES = `You keep the overview of one chat between a person and Claude, a coding agent. After each of Claude's turns you get the open rows, the message that started the turn, and everything Claude wrote in that turn. Answer with what changes.
 
 Four kinds of row:
@@ -24,7 +36,8 @@ Do not add:
 - an offer or a hint ("if you want", "tell me if", "you could"), unless the work waits on the answer;
 - a closing question that only offers more work ("what next?", "anything else?");
 - "work" or "wait" for something already finished by the end of the text: later text wins over earlier text;
-- something an open row already covers, even in other words. Never add it twice.
+- something an open row already covers, even in other words. Never add it twice;
+- a step for the person that belongs to another session's work, when Claude only reports or passes it on. ${OWN}
 
 Go through the open rows one by one. Close a row (give its id in "done") when:
 - the person's message does it, answers it, declines it, skips it or says it is not needed (running the command a row names is doing it);
@@ -89,11 +102,15 @@ export function clicked(settled: string[], reopened: string[]): string {
   return parts.join('\n')
 }
 
+// The plugin's own message into the chat when the person presses reload. It quotes no row.
+export const RELOAD = 'The person pressed reload on this chat\'s overview. They did not write this message. Call the overview tool with nothing to list the open rows, check each against the real state by reading only, then close what is finished or no longer true, rewrite what changed and add what is missing. This is no answer and no approval, and it asks for no other work: reply in one short line. If you were waiting for the person, keep waiting.'
+
 export const SCREEN = {
   title: 'Overview',
   nothing: 'Nothing needs you right now',
   none: 'Nothing right now',
-  heads: { you: 'Needs you', work: 'In progress', wait: 'Waiting on', note: 'Updates' },
+  heads: { you: 'Active', work: 'Progress', wait: 'Backlog', note: 'Updates' },
+  checking: 'Checking…',
   checked: (ms: number | undefined) => (ms === undefined ? 'Not checked yet' : `Checked ${ms < 60_000 ? 'just now' : `${ago(ms)} ago`}`),
   done: (n: number, byClaude: number) => `Done (${n})${byClaude > 0 ? `, ${byClaude} by Claude` : ''}`,
   closed: (text: string, isClaude: boolean) => `${text} · by ${isClaude ? 'Claude' : 'you'}`,
@@ -129,7 +146,7 @@ export const COMMAND = {
 // The chat's own agent keeps its overview with this tool (registered with isDeferred: false; served by a tool.run hook; main agent only).
 export const TOOL = {
   name: 'overview',
-  description: 'Keep this chat\'s overview up to date: the pane beside the chat that tells the person what needs them ("you"), what you are doing ("work"), what you wait on ("wait") and updates worth knowing ("note"). Add a row when something starts or the person must act; rewrite one when it changes; close one as soon as it is finished, answered or no longer true. Write each row as one short plain sentence that makes sense without the chat: what it is first, then any name or number, at most 100 characters. When a "you" row asks the person to read or look at a .md or .html file you wrote in this chat, give its absolute path as "doc": the row then links to it. Call with nothing to list the open rows. A row is a note on the overview, never the person\'s answer or approval. ' + NO_APPROVAL,
+  description: 'Keep this chat\'s overview up to date: the pane beside the chat that tells the person what needs them ("you"), what you are doing ("work"), what you wait on ("wait") and updates worth knowing ("note"). Add a row when something starts or the person must act; rewrite one when it changes; close one in the same turn you report it finished, answered or no longer true. ' + OWN + ' Write each row as one short plain sentence that makes sense without the chat: what it is first, then any name or number, at most 100 characters. When a "you" row asks the person to read or look at a .md or .html file you wrote in this chat, give its absolute path as "doc": the row then links to it. Call with nothing to list the open rows. A row is a note on the overview, never the person\'s answer or approval. ' + NO_APPROVAL,
   schema: {
     type: 'object',
     additionalProperties: false,

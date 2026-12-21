@@ -26,7 +26,7 @@ function world(on: any, list: unknown = LIST) {
   const clock = mock.clock(on, { now: T0 })
   mock.env(on, { HOME: '/Users/x', OVERVIEW_DIR: '/t' })
   let version = 0
-  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], asked: 0, writes: 0, minutes: 0 }
+  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], asked: 0, writes: 0, minutes: 0, isDropping: false }
   const put = (p: string, text: string) => w.files.set(p, { text, version: ++version })
   if (list !== undefined) put(FILE, JSON.stringify(list))
   on('session.id', () => ({ value: w.sid }))
@@ -55,7 +55,7 @@ function world(on: any, list: unknown = LIST) {
     return { value: { isSet: true, version } }
   })
   on('fs.list', () => ({ deny: 'ENOENT' }))
-  on('prompt.submit', (_$: any, e: any) => (w.submitted.push(e), { text: e.text }))
+  on('prompt.submit', (_$: any, e: any) => (w.submitted.push(e), w.isDropping ? { drop: 'stopped' } : { text: e.text }))
   const doc = () => JSON.parse(w.files.get(FILE)!.text)
   return { clock, w, put, doc }
 }
@@ -128,12 +128,12 @@ test('one button per row: it settles a row that needs nobody at once, brings a d
   await ui.unmount()
 })
 
-test('nothing open: "Needs you" keeps its place and says so, the other sections and Done are not drawn', async ($, on) => {
+test('nothing open: "Active" keeps its place and says so, the other sections and Done are not drawn', async ($, on) => {
   const { clock } = world(on, { v: 1, n: 0, items: [] })
   const ui = await mountList($, clock)
-  for (const t of ['Needs you', 'Nothing right now', 'Not checked yet']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
-  for (const t of ['In progress', 'Waiting on', 'Updates', /^Done/]) expect(await ui.find({ type: 'Text', text: t })).toBe(undefined)
-  expect(await ui.find({ type: 'Button' })).toBe(undefined)
+  for (const t of ['Active', 'Nothing right now', 'Not checked yet']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  for (const t of [/^Progress/, /^Backlog/, /^Updates/, /^Done/]) expect(await ui.find({ type: 'Text', text: t })).toBe(undefined)
+  expect((await ui.find({ type: 'Button' }))?.key).toBe('reload')
   await ui.unmount()
 })
 
@@ -142,7 +142,7 @@ test('the times move on by themselves, with no model call and no file written, f
   const ui = await mountList($, clock)
   const before = [w.asked, w.writes]
   expect(await ui.find({ type: 'Text', text: 'Checked 2 min ago' })).toBeDefined()
-  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBe(undefined)
   expect(await ui.find({ type: 'Text', text: /^now$/ })).toBeDefined()
   for (let i = 0; i < 4; i++) await ui.press({ key: 'fold' })
   await clock.advance(60_000)
@@ -231,7 +231,7 @@ test('mobile: no pane, nothing opened; the line only, as plain text', async ($, 
   await ui.unmount()
 })
 
-test('a terminal, which has no drawn clock, draws the rest', async ($, on) => {
+test('a terminal draws the pane too', async ($, on) => {
   const { clock } = world(on)
   const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
   await clock.advance(1)
@@ -240,7 +240,7 @@ test('a terminal, which has no drawn clock, draws the rest', async ($, on) => {
   await ui.unmount()
 })
 
-test('the sections: one per kind with rows, how long ago on each row, a document as a link on its row, the time of the last check', async ($, on) => {
+test('the sections: one per kind with rows, how long ago only on a row that needs the person, a document as a link on its row, the time of the last check', async ($, on) => {
   const at = T0 - 3_600_000
   const { clock, w, put } = world(on, { v: 2, about: '', checked: T0, n: 8, items: [
     { id: 't1', kind: 'you', text: 'Pick a look for the export page', doc: '/Users/x/my_proj/.archive/T/my_look page.html', at },
@@ -257,8 +257,9 @@ test('the sections: one per kind with rows, how long ago on each row, a document
   expect((await narrow.find({ type: 'Button', key: 'show' }))?.text).toBe('2 need you · 1 update')
   await narrow.unmount()
   const ui = await mountList($, clock)
-  for (const t of ['Needs you (2)', 'Waiting on (1)', 'Updates (1)', 'Pick a look for the export page', 'Read [this](https://evil.example)', '1 h', 'Checked just now', 'Done (2), 1 by Claude']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^In progress/ })).toBe(undefined)
+  for (const t of ['Active (2)', 'Backlog (1)', 'Updates (1)', 'Pick a look for the export page', 'Read [this](https://evil.example)', '1 h', 'Checked just now', 'Done (2), 1 by Claude']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Progress/ })).toBe(undefined)
+  expect((await ui.findAll({ type: 'Text', text: '1 h' })).length).toBe(2)
   expect(await ui.find({ type: 'Text', text: 'An update from yesterday' })).toBe(undefined)
   expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('[my\\_look page.html](file:///Users/x/my_proj/.archive/T/my_look%20page.html)')
   expect(await ui.find({ type: 'Markdown', key: 'open:t5' })).toBe(undefined)
@@ -268,7 +269,8 @@ test('the sections: one per kind with rows, how long ago on each row, a document
   await ui.press({ key: 'btn:t3' })
   expect(await ui.find({ type: 'Text', text: 'PR 14 is open and its checks pass' })).toBe(undefined)
   await ui.press({ key: 'fold' })
-  for (const t of ['Closed by the agent · by Claude', 'Closed with the old button · by you', '2 h']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  for (const t of ['Closed by the agent · by Claude', 'Closed with the old button · by you']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '2 h' })).toBe(undefined)
   await ui.press({ key: 'btn:t1' })
   await clock.advance(3000)
   expect(await ui.find({ type: 'Text', text: 'Pick a look for the export page · by you' })).toBeDefined()
@@ -347,4 +349,66 @@ test('a window that starts before VS Code is attached still opens the list once 
   await clock.advance(1)
   expect(w.opened).toBe(1)
   await wide.unmount()
+})
+
+// One turn of the main loop that a prompt starts, then its end.
+const start = ($: any, turnId: string, text: string, o: object = {}) => $.turn.start({ text, turnId, ...o } as any)
+const end = ($: any, turnId: string, o: object = {}) => $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId, reason: 'aborted', ...o } as any)
+
+test('reload asks the agent once, as the plugin, and reads "Checking…" until the turn of that message ends', async ($, on) => {
+  const { clock, w } = world(on)
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
+  const ui = await mountList($, clock)
+  const says = async (t: string) => (await ui.find({ type: 'Text', text: t })) !== undefined
+  expect((await ui.find({ type: 'Button', key: 'reload' }))?.text).toBe('↻')
+  await ui.press({ key: 'reload' })
+  await ui.press({ key: 'reload' })
+  expect(w.submitted.length).toBe(1)
+  expect(w.submitted[0].origin).toEqual({ kind: 'plugin', name: 'overview' })
+  expect(w.submitted[0].text).toMatch(/^The person pressed reload[^\n]*no answer and no approval/)
+  expect(w.submitted[0].text).not.toMatch(/Reload each VS Code window/)
+  expect(await says('Checking…')).toBe(true)
+  await end($, 'x0')
+  await start($, 'x1', 'something else')
+  await end($, 'x1')
+  await start($, 'x2', `The overview plugin sent a message:\n${w.submitted[0].text}`)
+  await end($, 'x3', { agentId: 'a1' })
+  expect(await says('Checking…')).toBe(true)
+  await end($, 'x2')
+  expect(await says('Checking…')).toBe(false)
+  expect(await says('Not checked yet')).toBe(true)
+  await ui.press({ key: 'reload' })
+  expect(w.submitted.length).toBe(2)
+  await ui.unmount()
+})
+
+test('"Checking…" is given up when the message did not enter, after ten minutes, and in another chat', async ($, on) => {
+  const { clock, w } = world(on)
+  w.isDropping = true
+  const ui = await mountList($, clock)
+  const isChecking = async () => (await ui.find({ type: 'Text', text: 'Checking…' })) !== undefined
+  await ui.press({ key: 'reload' })
+  expect(await isChecking()).toBe(false)
+  w.isDropping = false
+  await ui.press({ key: 'reload' })
+  expect(await isChecking()).toBe(true)
+  await clock.advance(600_000)
+  expect(await isChecking()).toBe(false)
+  await ui.press({ key: 'reload' })
+  expect(await isChecking()).toBe(true)
+  w.sid = 'sid-00000002'
+  await end($, 'x9')
+  expect(await isChecking()).toBe(false)
+  await ui.unmount()
+})
+
+test('the standing instruction comes last in the system prompt, only where the tool is offered, and is always the same text', async ($, on) => {
+  world(on)
+  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'Hello', scope: 'shared' }] }))
+  const ask = (tools: string[]) => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools, outputStyle: null, traits: [] } as any)
+  const [a, b] = [await ask(['Read', 'mcp__overview__overview']), await ask(['mcp__overview__overview'])]
+  expect(a.sections.map((s: any) => [s.id, s.scope])).toEqual([['intro', 'shared'], ['overview:keep', 'session']])
+  expect(a.sections.at(-1)!.text).toMatch(/close a row in the same turn you report its result/)
+  expect(b.sections.at(-1)).toEqual(a.sections.at(-1)!)
+  expect((await ask(['Read'])).sections.map((s: any) => s.id)).toEqual(['intro'])
 })

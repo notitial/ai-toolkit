@@ -5,16 +5,14 @@ import type { Doc, Item } from './rules.ts'
 import { isFresh, KINDS, reopen, tick } from './rules.ts'
 import { turnEnd } from './check.ts'
 import { getFx, getMinute, getSeat, getShowDone, getView, patchFx, patchSeat, setMinute, setShowDone, setView } from './store.ts'
-import { ago, COMMAND, SCREEN, TOOL, WHY } from './texts.ts'
-import { change, clickedRow, ended, heard, hide, isOff, omit, open, openDoc, PANE, show, sync, overview, useTool } from './view.ts'
+import { ago, COMMAND, SCREEN, SECTION, TOOL, WHY } from './texts.ts'
+import { change, clickedRow, ended, heard, hide, isOff, isReloading, omit, open, openDoc, PANE, reload, reloadTurn, show, sync, overview, useTool } from './view.ts'
 
 const LINGER = 1500
 const STEP = 100
 const FADE = ['#888888cc', '#88888899', '#88888866', '#88888833']
 const GLOW = ['#3cbcb866', '#3cbcb84d', '#3cbcb833', '#3cbcb81a']
 const NEEDED = { borderColor: '#3cbcb8a6', backgroundColor: '#3cbcb81a' }
-// An Svg is drawn as an image and cannot take the theme's colour: this grey reads on a dark and on a light pane.
-const CLOCK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#808a8f" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.5"/></svg>'
 // The pane's one timer: each drawing starts it anew, so a pane that is no longer drawn has none.
 let redraw: { cancel: () => void } | undefined
 
@@ -75,8 +73,20 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The standing instruction, where the request offers the tool it is about.
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    return e.tools.includes('mcp__overview__overview') ? { ...r, sections: [...r.sections, SECTION] } : r
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) await reloadTurn($, e).catch(() => undefined)
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
+    if (e.agentId === undefined) await reloadTurn($, { turnId: e.turnId }).catch(() => undefined)
     if (e.agentId === undefined) await sync($).catch(() => undefined)
     await turnEnd($, e as any, e.answer, (sid, doc, added) => landed($, sid, doc, added)).catch(() => undefined)
     return r
@@ -96,11 +106,11 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (e.surface === 'mobile') return next(e)
-    const ui = $.ui.resolve(e)
-    const { Box, Text, Button, Markdown } = ui
+    const { Box, Text, Button, Markdown } = $.ui.resolve(e)
     const v = await getView($)
     if (v === undefined) return void $.clock.after(1, () => sync($)), <Text dimColor>…</Text>
     const [fx, isDoneOpen, now] = [await getFx($), await getShowDone($), await $.clock.now()]
+    const isChecking = await isReloading($, now)
     if (isOff(v.why)) return <Text dimColor>{v.why === 'unreadable' ? SCREEN.unreadable : WHY[v.why as keyof typeof WHY]}</Text>
     // The read ties this drawing to the value the timer writes.
     await getMinute($)
@@ -108,7 +118,9 @@ export const register: Register = on => {
     redraw = $.clock.after(60_000, () => setMinute($, now))
     const done = v.doc.items.filter(i => i.done !== undefined && isFresh(i, now)).sort((a, b) => b.done!.at - a.done!.at)
     const isClaude = (i: Item) => i.done?.by === 'claude' || i.done?.by === 'agent'
-    // A row of any kind: its text and document, how long ago, and its one button, which settles it or brings it back. Only a "you" row's tick can be undone.
+    // The one column of buttons at the right.
+    const button = (key: string, mark: string, onPress: unknown) => <Box width={3.5} flexShrink={0} justifyContent="center"><Button key={key} dimColor onPress={onPress as any}>{mark}</Button></Box>
+    // A row of any kind: its text and document, how long ago when it needs the person, and its one button, which settles it or brings it back. Only a "you" row's tick can be undone.
     const row = (i: Item) => {
       const f = fx[i.id]
       const put = (to: typeof tick) => async () => (await change($, (d, t) => to(d, i.id, t)), await clickedRow($))
@@ -120,8 +132,8 @@ export const register: Register = on => {
               : <Text strikethrough={f?.kind === 'tick'} color={f?.kind === 'tick' && f.step !== undefined ? FADE[f.step] : 'text'} backgroundColor={f?.kind === 'glow' ? GLOW[f.step ?? 0] : undefined}>{i.text}</Text>}
             {i.doc === undefined || i.done !== undefined ? null : <Markdown key={`open:${i.id}`} text={docLink(i.doc)} onLinkPress={() => openDoc($, i.doc!)} />}
           </Box>
-          <Box width={6} flexShrink={0} justifyContent="flex-end"><Text dimColor wrap="end">{ago(now - (i.done ?? i).at)}</Text></Box>
-          <Box width={3.5} flexShrink={0} justifyContent="center"><Button key={`btn:${i.id}`} dimColor onPress={onPress as any}>{mark}</Button></Box>
+          {i.kind === 'you' && i.done === undefined ? <Box width={6} flexShrink={0} justifyContent="flex-end"><Text dimColor wrap="end">{ago(now - i.at)}</Text></Box> : null}
+          {button(`btn:${i.id}`, mark, onPress)}
         </Box>
       )
     }
@@ -133,9 +145,9 @@ export const register: Register = on => {
     }
     return (
       <Box flexDirection="column" rowGap={0.5}>
-        <Box flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={0.8} paddingX={1} minHeight={1.5}>
-          {'Svg' in ui ? <ui.Svg source={CLOCK} alt="Last check" width={13} height={13} /> : null}
-          <Text dimColor>{SCREEN.checked(v.doc.checked === undefined ? undefined : now - v.doc.checked)}</Text>
+        <Box flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={1} paddingX={1} minHeight={1.5}>
+          <Box flexGrow={1} flexShrink={1}><Text dimColor>{isChecking ? SCREEN.checking : SCREEN.checked(v.doc.checked === undefined ? undefined : now - v.doc.checked)}</Text></Box>
+          {button('reload', '↻', () => reload($))}
         </Box>
         {v.doc.late === undefined ? null : <Text dimColor>{SCREEN.late[v.doc.late]}</Text>}
         {KINDS.map(section)}
