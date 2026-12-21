@@ -361,7 +361,7 @@ test('reload asks the agent once, as the plugin, and reads "Checking…" until t
   const ui = await mountList($, clock)
   const says = async (t: string) => (await ui.find({ type: 'Text', text: t })) !== undefined
   expect((await ui.find({ type: 'Button', key: 'reload' }))?.text).toBe('↻')
-  await ui.press({ key: 'reload' })
+  await Promise.all([ui.press({ key: 'reload' }), ui.press({ key: 'reload' })])
   await ui.press({ key: 'reload' })
   expect(w.submitted.length).toBe(1)
   expect(w.submitted[0].origin).toEqual({ kind: 'plugin', name: 'overview' })
@@ -372,6 +372,7 @@ test('reload asks the agent once, as the plugin, and reads "Checking…" until t
   await start($, 'x1', 'something else')
   await end($, 'x1')
   await start($, 'x2', `The overview plugin sent a message:\n${w.submitted[0].text}`)
+  await start($, 'x3', w.submitted[0].text, { agentId: 'a1' })
   await end($, 'x3', { agentId: 'a1' })
   expect(await says('Checking…')).toBe(true)
   await end($, 'x2')
@@ -379,6 +380,26 @@ test('reload asks the agent once, as the plugin, and reads "Checking…" until t
   expect(await says('Not checked yet')).toBe(true)
   await ui.press({ key: 'reload' })
   expect(w.submitted.length).toBe(2)
+  await ui.unmount()
+})
+
+test('a look at the rows in the turn of a reload counts as the check: the time is stamped and no model is called', async ($, on) => {
+  const { clock, w } = world(on)
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
+  w.rows = [{ role: 'assistant', text: 'The rows are right.', toolUses: [], uuid: 'u1' }]
+  const ui = await mountList($, clock)
+  const turn = async (id: string, text: string) => {
+    await start($, id, text)
+    await $.tool.run({ tool: 'mcp__overview__overview', tool_use_id: id } as any)
+    await end($, id, { answer: 'The rows are right.', isAborted: false, reason: 'answer' })
+    await clock.advance(1)
+  }
+  await ui.press({ key: 'reload' })
+  await turn('x1', w.submitted[0].text)
+  expect(w.asked).toBe(0)
+  expect(await ui.find({ type: 'Text', text: 'Checked just now' })).toBeDefined()
+  await turn('x2', 'something else')
+  expect(w.asked).toBe(1)
   await ui.unmount()
 })
 

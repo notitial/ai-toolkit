@@ -125,6 +125,11 @@ export async function getReload($: any): Promise<Reload> {
 export function setReload($: any, r: Reload): Promise<unknown> {
   return $.state.set(RELOAD, r)
 }
+// Sets the mark unless `isHeld` says that one stands; of two presses at the same moment one wins.
+export async function takeReload($: any, r: Reload, isHeld: (r: Reload) => boolean): Promise<boolean> {
+  const s = await $.state.get(RELOAD)
+  return !isHeld(s.value ?? null) && (await $.state.set(RELOAD, r, { ifVersion: s.version })).isSet !== false
+}
 // The last transcript row a landed check has read, kept with the conversation: back after a window reload, gone after /clear.
 export async function getCursor($: any): Promise<Cursor> {
   return (await $.state.get(CURSOR)).value ?? null

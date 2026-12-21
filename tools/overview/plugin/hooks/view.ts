@@ -1,10 +1,10 @@
 // What the drawing reads and what changes it: this chat's overview and why it is off, its seat, a change to the file, the message about the person's clicks,
 // the agent's tool, /overview, and the copy after /clear.
-import type { Fx } from '../types/index.d.ts'
+import type { Fx, Reload } from '../types/index.d.ts'
 import type { Doc, Edit, Item } from './rules.ts'
 import { agentEdit, carry, empty, isDoc, isFresh, markTold, owed, tick, whoFrom } from './rules.ts'
 import { docsWritten, drop, hear, idle, leave, toolUsed, why } from './check.ts'
-import { getFx, getReload, getView, isFile, isSid, patchFx, patchSeat, readDoc, setReload, setView, overviewDir, update } from './store.ts'
+import { getFx, getReload, getView, isFile, isSid, patchFx, patchSeat, readDoc, setReload, setView, overviewDir, takeReload, update } from './store.ts'
 import { clicked, COMMAND, RELOAD, SCREEN, TOOL, WHY } from './texts.ts'
 
 export const PANE = 'overview'
@@ -104,22 +104,23 @@ export async function clickedRow($: any, of?: string): Promise<void> {
 
 // The person pressed reload: the chat's agent is asked to check its rows, once until that turn ends. The mark is given up after RELOAD_MS, in case the end is never heard.
 const RELOAD_MS = 600_000
+const isHeld = (r: Reload, sid: string | undefined, now: number): boolean => r !== null && r.sid === sid && now - r.at < RELOAD_MS
 export async function isReloading($: any, now: number): Promise<boolean> {
-  const r = await getReload($)
-  return r !== null && r.sid === (await getView($))?.sid && now - r.at < RELOAD_MS
+  return isHeld(await getReload($), (await getView($))?.sid, now)
 }
 export async function reload($: any): Promise<void> {
   const [v, now] = [await getView($), await $.clock.now()]
-  if (v === undefined || isOff(v.why) || (await isReloading($, now))) return
-  await setReload($, { sid: v.sid, at: now })
+  if (v === undefined || isOff(v.why) || !(await takeReload($, { sid: v.sid, at: now }, r => isHeld(r, v.sid, now)))) return
   const sent = await $.prompt.submit({ text: RELOAD }).catch(() => undefined)
   if (sent === undefined || sent.drop !== undefined) await setReload($, null)
 }
 // turn.start and turn.complete of the main loop: the turn that carries the reload's message is known by its text, and its end by its id.
-export async function reloadTurn($: any, e: { turnId: string; text?: string }): Promise<void> {
+export async function reloadStarted($: any, e: { turnId: string; text: string }): Promise<void> {
   const r = await getReload($)
-  if (r === null) return
-  if (e.text === undefined ? r.turnId === e.turnId : e.text.includes(RELOAD)) await setReload($, e.text === undefined ? null : { ...r, turnId: e.turnId })
+  if (r !== null && e.text.includes(RELOAD)) await setReload($, { ...r, turnId: e.turnId })
+}
+export async function reloadEnded($: any, turnId: string): Promise<void> {
+  if ((await getReload($))?.turnId === turnId) await setReload($, null)
 }
 
 // A press on a row's document: an HTML file goes to the browser, a Markdown file to the running VS Code (which shows its preview when the person's settings say
@@ -135,7 +136,7 @@ const isOptStr = (x: unknown): boolean => x === undefined || isStr(x)
 
 // The agent's overview tool, for the chat's own agent on the shown chat's file only. Every text is masked first; a document that
 // Claude did not write in this chat, or on a row that is no "you" row, is left out and named in the answer, which lists the open rows. Only a call that
-// changed something counts as keeping the overview.
+// changed something counts as keeping the overview, or any call in the turn of a reload, which asks for just that look.
 export async function useTool($: any, e: any): Promise<{ result: string } | { deny: string }> {
   if (e.agentId !== undefined) return { deny: TOOL.subagent }
   const close: unknown = e.close
@@ -161,7 +162,7 @@ export async function useTool($: any, e: any): Promise<{ result: string } | { de
     return x.doc
   })
   if (r === 'unreadable' || !r.isSaved) return { deny: r === 'unreadable' ? SCREEN.unreadable : SCREEN.late.unsaved }
-  if (isChanged) toolUsed()
+  if (isChanged || (await getReload($))?.turnId !== undefined) toolUsed()
   await setView($, { ...v, doc: r.doc })
   return { result: TOOL.answer(r.doc.items.filter(i => i.done === undefined && isFresh(i, now)), [...missing, ...refused]) }
 }

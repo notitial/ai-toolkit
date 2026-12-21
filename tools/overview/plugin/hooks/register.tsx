@@ -6,7 +6,7 @@ import { isFresh, KINDS, reopen, tick } from './rules.ts'
 import { turnEnd } from './check.ts'
 import { getFx, getMinute, getSeat, getShowDone, getView, patchFx, patchSeat, setMinute, setShowDone, setView } from './store.ts'
 import { ago, COMMAND, SCREEN, SECTION, TOOL, WHY } from './texts.ts'
-import { change, clickedRow, ended, heard, hide, isOff, isReloading, omit, open, openDoc, PANE, reload, reloadTurn, show, sync, overview, useTool } from './view.ts'
+import { change, clickedRow, ended, heard, hide, isOff, isReloading, omit, open, openDoc, PANE, reload, reloadEnded, reloadStarted, show, sync, overview, useTool } from './view.ts'
 
 const LINGER = 1500
 const STEP = 100
@@ -80,13 +80,13 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) await reloadTurn($, e).catch(() => undefined)
+    if (e.agentId === undefined) await reloadStarted($, e).catch(() => undefined)
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) await reloadTurn($, { turnId: e.turnId }).catch(() => undefined)
+    if (e.agentId === undefined) await reloadEnded($, e.turnId).catch(() => undefined)
     if (e.agentId === undefined) await sync($).catch(() => undefined)
     await turnEnd($, e as any, e.answer, (sid, doc, added) => landed($, sid, doc, added)).catch(() => undefined)
     return r
