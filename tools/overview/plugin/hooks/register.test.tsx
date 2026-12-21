@@ -1,0 +1,350 @@
+import { expect, mock, test } from 'claude-code/testing'
+import { fake } from '../test/fake.ts'
+import { empty } from './rules.ts'
+import { register } from './register.tsx'
+
+const SID = 'sid-00000001'
+const FILE = `/t/${SID}.json`
+const T0 = 1_800_000_000_000
+const LIST = {
+  v: 1,
+  n: 4,
+  items: [
+    { id: 't1', kind: 'you', text: 'Answer the question in the chat: pull the merged commit now?', at: T0 },
+    { id: 't2', kind: 'you', text: 'Reload each VS Code window', at: T0 },
+    { id: 't3', kind: 'work', text: 'Running the test suite', at: T0 },
+    { id: 't4', kind: 'you', text: 'Merge PR 11', at: T0, done: { by: 'claude', at: T0 } },
+  ],
+}
+const props = { title: 'Overview', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } as any
+const pane = (surface: 'vscode' | 'mobile' = 'vscode') => ({ plugin: 'overview', component: 'Pane', requestId: 'overview', surface, props }) as any
+const above = (isFullscreen: boolean, surface: 'vscode' | 'mobile' = 'vscode') => ({ plugin: 'overview', component: 'AbovePrompt', surface, props: {}, viewport: { columns: 120, rows: 40, isFullscreen } }) as any
+const btn = (id: string) => ({ type: 'Button', key: `btn:${id}` }) as const
+
+// The world beneath the plugin: its files with versions, this chat, the panes, and a model that answers `answer`.
+function world(on: any, list: unknown = LIST) {
+  const clock = mock.clock(on, { now: T0 })
+  mock.env(on, { HOME: '/Users/x', OVERVIEW_DIR: '/t' })
+  let version = 0
+  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], asked: 0, writes: 0, minutes: 0 }
+  const put = (p: string, text: string) => w.files.set(p, { text, version: ++version })
+  if (list !== undefined) put(FILE, JSON.stringify(list))
+  on('session.id', () => ({ value: w.sid }))
+  on('session.surfaces', () => ({ value: w.surfaces }))
+  on('session.info', () => ({ value: { dataRules: [] } }))
+  on('process.run', (_$: any, e: any) => (w.ran.push(e.argv), { value: { exitCode: 0, stdout: '', stderr: '' } }))
+  on('session.redact', (_$: any, e: any) => ({ value: e.text }))
+  on('session.messages', () => ({ value: w.rows }))
+  on('model.complete', () => (w.asked += 1, { value: { isAnswered: true, text: w.answer, usage: { input_tokens: 1, output_tokens: 1 } } }))
+  on('state.set', (_$: any, e: any, next: any) => ((w.minutes += e.key === 'minute' ? 1 : 0), next(e)))
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
+  on('command.list', () => ({ value: [] }))
+  on('ui.panes', () => ({ value: w.panes }))
+  on('ui.open', () => ((w.opened += 1), (w.panes = [{ id: 'overview', plugin: 'overview', title: 'Overview', isShown: true, isFocused: false, isPlaced: true }]), { value: { isPlaced: true } }))
+  on('ui.close', () => ((w.panes = []), { value: undefined }))
+  on('fs.stat', (_$: any, e: any) => {
+    const f = w.files.get(e.path)
+    return f === undefined ? { deny: `stat ${e.path} failed: ENOENT` } : { value: { kind: 'file', size: f.text.length, mtimeMs: 0, isLink: false, version: f.version } }
+  })
+  on('fs.read', (_$: any, e: any) => (w.files.has(e.path) ? { value: w.files.get(e.path)!.text } : { deny: 'ENOENT' }))
+  on('fs.write', (_$: any, e: any) => {
+    const at = w.files.get(e.path)?.version ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== at) return { value: { isSet: false, version: at } }
+    w.writes += 1
+    put(e.path, e.text)
+    return { value: { isSet: true, version } }
+  })
+  on('fs.list', () => ({ deny: 'ENOENT' }))
+  on('prompt.submit', (_$: any, e: any) => (w.submitted.push(e), { text: e.text }))
+  const doc = () => JSON.parse(w.files.get(FILE)!.text)
+  return { clock, w, put, doc }
+}
+// Mounts the list and lets its first sync land.
+async function mountList($: any, clock: any, surface: 'vscode' | 'mobile' = 'vscode') {
+  const ui = await $.ui.mount(pane(surface))
+  await clock.advance(1)
+  return ui
+}
+
+test('a settled item stays, fades, then sits under Done as closed by the person', async ($, on) => {
+  const { clock, doc } = world(on)
+  const ui = await mountList($, clock)
+  const row = async () => (await ui.find({ type: 'Text', text: /pull the merged/ }))?.props
+  expect((await ui.find(btn('t1')))?.text).toBe('✓')
+  expect((await row())?.strikethrough).toBe(false)
+  await ui.press({ key: 'btn:t1' })
+  expect((await row())?.strikethrough).toBe(true)
+  await clock.advance(1400)
+  expect((await row())?.color).toBe('text')
+  await clock.advance(150)
+  expect((await row())?.color).toBe('#888888cc')
+  await clock.advance(1000)
+  expect(await ui.find(btn('t1'))).toBe(undefined)
+  expect(doc().items[0].done.by).toBe('you')
+  expect(await ui.find({ type: 'Text', text: 'Done (2), 1 by Claude' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a second press in that time keeps the item; an older press never ends a newer one', async ($, on) => {
+  const { clock, doc } = world(on)
+  const ui = await mountList($, clock)
+  const row = async () => (await ui.find({ type: 'Text', text: /pull the merged/ }))?.props
+  await ui.press({ key: 'btn:t1' })
+  await clock.advance(1000)
+  await ui.press({ key: 'btn:t1' })
+  await clock.advance(5000)
+  expect((await row())?.strikethrough).toBe(false)
+  await ui.press({ key: 'btn:t1' })
+  await clock.advance(1000)
+  await ui.press({ key: 'btn:t1' })
+  await clock.advance(100)
+  await ui.press({ key: 'btn:t1' })
+  await clock.advance(1400)
+  expect((await row())?.strikethrough).toBe(true)
+  expect((await row())?.color).toBe('text')
+  expect(doc().items[0].done).toBe(undefined)
+  await ui.unmount()
+})
+
+test('one button per row: it settles a row that needs nobody at once, brings a done one back, and never closes what the check closed meanwhile', async ($, on) => {
+  const { clock, doc, put } = world(on)
+  const ui = await mountList($, clock)
+  expect((await ui.find(btn('t3')))?.text).toBe('✕')
+  await ui.press({ key: 'btn:t3' })
+  expect(doc().items[2].done.by).toBe('you')
+  expect((await ui.find({ type: 'Button', key: 'fold' }))?.text).toBe('Show')
+  expect(await ui.find(btn('t4'))).toBe(undefined)
+  await ui.press({ key: 'fold' })
+  expect((await ui.find({ type: 'Button', key: 'fold' }))?.text).toBe('Hide')
+  expect(await ui.find({ type: 'Text', text: 'Merge PR 11 · by Claude' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Running the test suite · by you' })).toBeDefined()
+  expect((await ui.find(btn('t4')))?.text).toBe('↩\ufe0e')
+  await ui.press({ key: 'btn:t4' })
+  expect(doc().items[3].done).toBe(undefined)
+  await ui.press({ key: 'btn:t2' })
+  put(FILE, JSON.stringify({ ...doc(), items: doc().items.map((i: any) => (i.id === 't2' ? { ...i, done: { by: 'claude', at: T0 + 1 } } : i)) }))
+  await clock.advance(3000)
+  expect(doc().items[1].done.by).toBe('claude')
+  await ui.unmount()
+})
+
+test('nothing open: "Needs you" keeps its place and says so, the other sections and Done are not drawn', async ($, on) => {
+  const { clock } = world(on, { v: 1, n: 0, items: [] })
+  const ui = await mountList($, clock)
+  for (const t of ['Needs you', 'Nothing right now', 'Not checked yet']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  for (const t of ['In progress', 'Waiting on', 'Updates', /^Done/]) expect(await ui.find({ type: 'Text', text: t })).toBe(undefined)
+  expect(await ui.find({ type: 'Button' })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('the times move on by themselves, with no model call and no file written, from one timer that ends once the pane is no longer drawn', async ($, on) => {
+  const { clock, w } = world(on, { ...LIST, v: 2, about: '', checked: T0 - 120_000 })
+  const ui = await mountList($, clock)
+  const before = [w.asked, w.writes]
+  expect(await ui.find({ type: 'Text', text: 'Checked 2 min ago' })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^now$/ })).toBeDefined()
+  for (let i = 0; i < 4; i++) await ui.press({ key: 'fold' })
+  await clock.advance(60_000)
+  expect(w.minutes).toBe(1)
+  expect(await ui.find({ type: 'Text', text: 'Checked 3 min ago' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^now$/ })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '1 min' })).toBeDefined()
+  await clock.advance(60_000)
+  expect(w.minutes).toBe(2)
+  expect(await ui.find({ type: 'Text', text: 'Checked 4 min ago' })).toBeDefined()
+  expect([w.asked, w.writes]).toEqual(before)
+  await ui.unmount()
+  await clock.advance(600_000)
+  expect(w.minutes).toBe(3)
+})
+
+// The engine's test cannot close a pane, so the two hooks are called by hand.
+test('closing the pane cancels its timer', async () => {
+  const hooks: Record<string, any> = {}
+  ;(register as any)((name: string, match: any, hook: any) => (hooks[`${name} ${match?.component ?? ''}`.trim()] = hook ?? match))
+  const { $, h } = fake()
+  const live = new Set<number>()
+  let n = 0
+  Object.assign($.clock, { after: () => ((id: number) => (live.add(id), { cancel: () => live.delete(id) }))(++n) })
+  Object.assign($.ui, { resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button', Markdown: 'Markdown' }) })
+  h.state.set('view', { value: { sid: SID, doc: empty() }, version: 1 })
+  for (let i = 0; i < 3; i++) await hooks['ui.render Pane']($, { surface: 'vscode' }, () => undefined)
+  expect(live.size).toBe(1)
+  await hooks['ui.close']($, { origin: { kind: 'person' } }, () => undefined)
+  expect(live.size).toBe(0)
+})
+
+test('off: the list says why and draws no line', async ($, on) => {
+  const { clock } = world(on, { ...LIST, off: true })
+  const ui = await mountList($, clock)
+  expect(await ui.find({ type: 'Text', text: 'Off for this chat. /overview on switches it on.' })).toBeDefined()
+  expect(await ui.find(btn('t1'))).toBe(undefined)
+  const a = await $.ui.mount(above(false))
+  expect(await a.find({ type: 'Button', key: 'show' })).toBe(undefined)
+  await a.unmount()
+  await ui.unmount()
+})
+
+test('wide: the list opens by itself and no line; narrow: it closes and the line shows; never both', async ($, on) => {
+  const { clock, w } = world(on)
+  const wide = await $.ui.mount(above(true))
+  await clock.advance(1)
+  await clock.advance(1)
+  expect(w.opened).toBe(1)
+  expect(await wide.find({ type: 'Button', key: 'show' })).toBe(undefined)
+  await wide.unmount()
+  const narrow = await $.ui.mount(above(false))
+  await clock.advance(1)
+  expect(w.panes).toEqual([])
+  expect((await narrow.find({ type: 'Button', key: 'show' }))?.text).toBe('2 need you')
+  await narrow.press({ key: 'show' })
+  expect(w.panes.length).toBe(1)
+  expect(await narrow.find({ type: 'Button', key: 'show' })).toBe(undefined)
+  await narrow.unmount()
+})
+
+test('whether the list is open is read from the engine at each sync, so a reload cannot leave it wrong', async ($, on) => {
+  const { clock, w } = world(on)
+  const wide = await $.ui.mount(above(true))
+  await clock.advance(1)
+  await clock.advance(1)
+  await wide.unmount()
+  w.panes = []
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'x1', reason: 'aborted' } as any)
+  const narrow = await $.ui.mount(above(false))
+  expect((await narrow.find({ type: 'Button', key: 'show' }))?.text).toBe('2 need you')
+  await narrow.unmount()
+})
+
+test('mobile: no pane, nothing opened; the line only, as plain text', async ($, on) => {
+  const { clock, w } = world(on)
+  await (await mountList($, clock)).unmount()
+  const ui = await mountList($, clock, 'mobile')
+  expect(await ui.find(btn('t1'))).toBe(undefined)
+  const a = await $.ui.mount(above(true, 'mobile'))
+  await clock.advance(5)
+  expect(w.opened).toBe(0)
+  expect(await a.find({ type: 'Button', key: 'show' })).toBe(undefined)
+  expect(await a.find({ type: 'Text', text: '2 need you' })).toBeDefined()
+  await a.unmount()
+  await ui.unmount()
+})
+
+test('a terminal, which has no drawn clock, draws the rest', async ($, on) => {
+  const { clock } = world(on)
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  await clock.advance(1)
+  expect(await ui.find({ type: 'Text', text: 'Not checked yet' })).toBeDefined()
+  expect((await ui.find(btn('t1')))?.text).toBe('✓')
+  await ui.unmount()
+})
+
+test('the sections: one per kind with rows, how long ago on each row, a document as a link on its row, the time of the last check', async ($, on) => {
+  const at = T0 - 3_600_000
+  const { clock, w, put } = world(on, { v: 2, about: '', checked: T0, n: 8, items: [
+    { id: 't1', kind: 'you', text: 'Pick a look for the export page', doc: '/Users/x/my_proj/.archive/T/my_look page.html', at },
+    { id: 't2', kind: 'wait', text: 'Waiting for CI on PR 14', at },
+    { id: 't3', kind: 'note', text: 'PR 14 is open and its checks pass', at },
+    { id: 't4', kind: 'note', text: 'An update from yesterday', at: T0 - 86_400_000 },
+    { id: 't5', kind: 'you', text: 'Read [this](https://evil.example)', at },
+    { id: 't7', kind: 'note', text: 'An old closed update', at: T0 - 86_400_000, done: { by: 'agent', at: T0 - 86_000_000 } },
+    { id: 't8', kind: 'work', text: 'Closed by the agent', at, done: { by: 'agent', at } },
+    { id: 't6', kind: 'wait', text: 'Closed with the old button', at: T0 - 86_400_000, done: { by: 'dismissed', at: T0 - 7_200_000 } },
+  ] })
+  const narrow = await $.ui.mount(above(false))
+  await clock.advance(1)
+  expect((await narrow.find({ type: 'Button', key: 'show' }))?.text).toBe('2 need you · 1 update')
+  await narrow.unmount()
+  const ui = await mountList($, clock)
+  for (const t of ['Needs you (2)', 'Waiting on (1)', 'Updates (1)', 'Pick a look for the export page', 'Read [this](https://evil.example)', '1 h', 'Checked just now', 'Done (2), 1 by Claude']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^In progress/ })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'An update from yesterday' })).toBe(undefined)
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('[my\\_look page.html](file:///Users/x/my_proj/.archive/T/my_look%20page.html)')
+  expect(await ui.find({ type: 'Markdown', key: 'open:t5' })).toBe(undefined)
+  put('/Users/x/my_proj/.archive/T/my_look page.html', 'x')
+  await ui.press({ key: 'open:t1', link: { href: 'file:///elsewhere.md' } })
+  expect(w.ran).toEqual([['open', '/Users/x/my_proj/.archive/T/my_look page.html']])
+  await ui.press({ key: 'btn:t3' })
+  expect(await ui.find({ type: 'Text', text: 'PR 14 is open and its checks pass' })).toBe(undefined)
+  await ui.press({ key: 'fold' })
+  for (const t of ['Closed by the agent · by Claude', 'Closed with the old button · by you', '2 h']) expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  await ui.press({ key: 'btn:t1' })
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Text', text: 'Pick a look for the export page · by you' })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown' })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('the clicks reach the agent as one message of the plugin, 12 seconds after the last', async ($, on) => {
+  const { clock, w, doc } = world(on)
+  const ui = await mountList($, clock)
+  await ui.press({ key: 'btn:t2' })
+  await clock.advance(6000)
+  await ui.press({ key: 'btn:t3' })
+  await clock.advance(11_000)
+  expect(w.submitted.length).toBe(0)
+  await clock.advance(1500)
+  expect(w.submitted.length).toBe(1)
+  expect(w.submitted[0].text).toMatch(/settled these, [^\n]*:\n- "Reload each VS Code window"\n- "Running the test suite"\nA click is a note/)
+  expect(w.submitted[0].origin).toEqual({ kind: 'plugin', name: 'overview' })
+  expect(doc().items.slice(0, 3).map((i: any) => i.known)).toEqual([undefined, 'done', 'done'])
+  await ui.unmount()
+})
+
+test("the agent's tool: registered in front, served for the main agent, refused for a subagent", async ($, on) => {
+  const { clock, doc } = world(on)
+  const specs: any[] = []
+  on('command.register', () => ({ value: { command: 'overview' } }))
+  on('tool.register', (_$: any, e: any) => (specs.push(e), { value: { tool: `mcp__overview__${e.name}` } }))
+  on('session.start', () => ({ cwd: '/t' }))
+  await $.session.start({ source: 'startup', cwd: '/t' } as any)
+  await clock.advance(1)
+  expect(specs.map(s => [s.name, s.isDeferred])).toEqual([['overview', false]])
+  const r: any = await $.tool.run({ tool: 'mcp__overview__overview', tool_use_id: 'c1', add: [{ kind: 'note', text: 'PR 14 is open' }], close: ['t3'] } as any)
+  expect(r.result).toMatch(/^Open rows \(notes[^\n]*\nt1 \[you\][\s\S]*t5 \[note\] "PR 14 is open"$/)
+  expect(doc().items.find((i: any) => i.id === 't3').done.by).toBe('agent')
+  const s: any = await $.tool.run({ tool: 'mcp__overview__overview', tool_use_id: 'c2', agentId: 'a1', add: [] } as any)
+  expect(s.deny).toBe("Only the chat's own agent keeps its overview.")
+})
+
+test("a turn's end: the check lands and the new item glows, then settles", async ($, on) => {
+  const { clock, w, doc } = world(on)
+  const ui = await mountList($, clock)
+  w.answer = JSON.stringify({ add: [{ kind: 'you', text: 'Look at the new export button' }], done: [] })
+  w.rows = [{ role: 'assistant', text: 'Look at the new export button.', toolUses: [], uuid: 'u1' }]
+  await $.turn.complete({ answer: 'Look at the new export button.', durationMs: 1, isAborted: false, turnId: 'x1', reason: 'answer' } as any)
+  await clock.advance(1)
+  expect(doc().items.at(-1).text).toBe('Look at the new export button')
+  expect((await ui.find({ type: 'Text', text: 'Look at the new export button' }))?.props.backgroundColor).toBe('#3cbcb866')
+  await clock.advance(2000)
+  expect((await ui.find({ type: 'Text', text: 'Look at the new export button' }))?.props.backgroundColor).toBe(undefined)
+  await ui.unmount()
+})
+
+test('a tick that ends after the chat changed lands in its own chat', async ($, on) => {
+  const { clock, w, doc } = world(on)
+  const ui = await mountList($, clock)
+  await ui.press({ key: 'btn:t2' })
+  w.sid = 'sid-00000002'
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'x1', reason: 'aborted' } as any)
+  await clock.advance(3000)
+  expect(doc().items[1].done.by).toBe('you')
+  expect(w.files.has('/t/sid-00000002.json')).toBe(false)
+  await ui.unmount()
+})
+
+test('a window that starts before VS Code is attached still opens the list once it draws', async ($, on) => {
+  const { clock, w } = world(on)
+  w.surfaces = []
+  on('command.register', () => ({ value: { command: 'overview' } }))
+  on('session.start', () => ({ cwd: '/t' }))
+  await $.session.start({ source: 'startup', cwd: '/t' } as any)
+  await clock.advance(1)
+  w.surfaces = ['vscode']
+  const wide = await $.ui.mount(above(true))
+  await clock.advance(1)
+  await clock.advance(1)
+  expect(w.opened).toBe(1)
+  await wide.unmount()
+})

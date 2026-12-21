@@ -42,6 +42,7 @@ rewrite.
 | 0017 | [A Hard-Deny Hook for Protected Checkouts and the Settings Files](0017-protected-paths-hook.md) | accepted, amended | 2026-11-13 |
 | 0018 | [The Review Kit as a Reusable Workflow](0018-review-kit-as-reusable-workflow.md) | accepted | 2026-11-19 |
 | 0019 | [Releases and a Weekly Update Check](0019-release-update-check.md) | accepted, amended | 2026-11-23 |
+| 0020 | [The Chat Overview as an Optional Plugin](0020-chat-overview-plugin.md) | accepted | 2026-12-21 |
 
 ADR 0012's file name keeps "overnight-orchestrator-lock" from its first title; links depend on the name, so it
 stays.

@@ -201,6 +201,16 @@ run --apply --purge-ask
 check "--purge-ask removes the ASK item" '[ ! -e "$C/.eta" ]'
 check "--purge-ask still keeps transcripts and CLAUDE.md" '[ -f "$C/projects/p1/t.jsonl" ] && [ -f "$C/CLAUDE.md" ]'
 
+# ---- the optional chat overview: its link and the remembered no go, the saved lists stay
+mkhome
+: > "$C/overview-declined"
+mkdir -p "$C/overview"; echo '{}' > "$C/overview/s1.json"
+ln -s "$ROOT/tools/overview/plugin" "$C/skills/overview"
+run --apply
+check "overview: the link into the checkout is removed" '[ ! -L "$C/skills/overview" ]'
+check "overview: the remembered no is removed" '[ ! -e "$C/overview-declined" ] && grep -q "REMOVE .*overview-declined" "$T/out"'
+check "overview: the saved lists stay" '[ -f "$C/overview/s1.json" ]'
+
 # ---- printed commands, never run
 mkhome
 mkdir -p "$T/libexec/mcp-github"

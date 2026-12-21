@@ -439,6 +439,7 @@ done
 echo "== runtime state"
 remove_path "$HOME_DIR/.local/state/claude-statusline" "statusline readings"
 remove_path "$HOME_DIR/.local/state/claude-update-check" "update-check state"
+remove_path "$HOME_DIR/.claude/overview-declined" "the remembered no to the chat overview"
 # The install-time settings /setup-toolkit wrote. Keys another installer added to the file go with it.
 CONF="$HOME_DIR/.claude/install.conf"
 if [ ! -e "$CONF" ] && [ ! -L "$CONF" ]; then :
@@ -483,7 +484,7 @@ mcp_check "$HOME_DIR/.claude.json"
 manual "optional, credentials: the toolkit's Keychain items are left alone. Delete only if you want them gone" "security delete-generic-password -s mcp-github"
 
 echo "== never touched"
-say KEEP "login, Keychain items, transcripts (projects/), session registry, CLAUDE.md, settings backups, .archive/, this checkout"
+say KEEP "login, Keychain items, transcripts (projects/), session registry, CLAUDE.md, settings backups, the chat overview's saved lists (overview/), .archive/, this checkout"
 
 echo
 if [ "$APPLY" = 1 ]; then

@@ -127,7 +127,8 @@ setup_current() {
 }
 # Seed: the files the script reads, committed on main and pushed to a bare base origin.
 SEED="$T/seed"
-mkdir -p "$SEED/tools/github-mcp" "$SEED/agents" "$SEED/hooks" "$SEED/rules" "$SEED/skills/s" "$SEED/tools/workspace-lock" "$SEED/tools/claude-wrapper"
+mkdir -p "$SEED/tools/github-mcp" "$SEED/agents" "$SEED/hooks" "$SEED/rules" "$SEED/skills/s" "$SEED/tools/workspace-lock" "$SEED/tools/claude-wrapper" "$SEED/tools/overview/plugin"
+printf '{}\n' > "$SEED/tools/overview/plugin/plugin.json"
 cp "$SCRIPT_SRC" "$SEED/tools/install-copies.sh"
 printf 'launcher v1\n' > "$SEED/tools/github-mcp/launch"
 printf 'guard v1\n' > "$SEED/tools/github-mcp/guard.sh"
@@ -442,6 +443,26 @@ ic status
 expect_re "regular file is a CONFLICT" "$OUT" '^CONFLICT +\.claude/rules/r\.md'
 expect_re "dangling link is a CONFLICT" "$OUT" '^CONFLICT +\.claude/hooks/h\.sh'
 expect_has "links summary" "$OUT" "links     6 linked, 0 unlinked, 2 conflicting"
+
+case_start "status 7b: the optional overview is reported only as a link that points elsewhere"
+new_case
+setup_current
+ic status
+expect_not "no overview link says nothing" "$OUT" "overview"
+mkdir "$H/.claude/skills/overview"
+ic status
+expect_not "a plain folder says nothing" "$OUT" "overview"
+rmdir "$H/.claude/skills/overview"
+ln -s "$R/tools/overview/plugin" "$H/.claude/skills/overview"
+ic status
+expect_rc "a link to this checkout's plugin is current" 0
+expect_not "a right link says nothing" "$OUT" "overview"
+rm "$H/.claude/skills/overview"
+mkdir "$C/elsewhere"
+ln -s "$C/elsewhere" "$H/.claude/skills/overview"
+ic status
+expect_rc "a link elsewhere needs attention" 1
+expect_re "a link elsewhere is a CONFLICT" "$OUT" '^CONFLICT +skills/overview \(a link, not to tools/overview/plugin\)  -> remove the link, then /setup-toolkit overview$'
 
 case_start "status 8: missing ref"
 new_case
