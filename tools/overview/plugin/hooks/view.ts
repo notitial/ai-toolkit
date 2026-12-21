@@ -102,7 +102,7 @@ export async function clickedRow($: any, of?: string): Promise<void> {
   })
 }
 
-// The person pressed reload: the chat's agent is asked to check its rows, once until that turn ends. The mark is given up after RELOAD_MS, in case the end is never heard.
+// The person pressed reload: the chat's agent is asked to check its rows, once until that turn ends. The mark is given up RELOAD_MS after the press, and again after the start of its turn (the message waits behind a running one), in case the end is never heard.
 const RELOAD_MS = 600_000
 const isHeld = (r: Reload, sid: string | undefined, now: number): boolean => r !== null && r.sid === sid && now - r.at < RELOAD_MS
 export async function isReloading($: any, now: number): Promise<boolean> {
@@ -117,7 +117,7 @@ export async function reload($: any): Promise<void> {
 // turn.start and turn.complete of the main loop: the turn that carries the reload's message is known by its text, and its end by its id.
 export async function reloadStarted($: any, e: { turnId: string; text: string }): Promise<void> {
   const r = await getReload($)
-  if (r !== null && e.text.includes(RELOAD)) await setReload($, { ...r, turnId: e.turnId })
+  if (r !== null && e.text.includes(RELOAD)) await setReload($, { ...r, at: await $.clock.now(), turnId: e.turnId })
 }
 export async function reloadEnded($: any, turnId: string): Promise<void> {
   if ((await getReload($))?.turnId === turnId) await setReload($, null)

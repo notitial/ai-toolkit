@@ -383,6 +383,23 @@ test('reload asks the agent once, as the plugin, and reads "Checking…" until t
   await ui.unmount()
 })
 
+test('a reload that waited more than ten minutes behind a running turn reads "Checking…" in its own turn, and a press then sends nothing', async ($, on) => {
+  const { clock, w } = world(on)
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
+  const ui = await mountList($, clock)
+  await ui.press({ key: 'reload' })
+  await clock.advance(660_000)
+  await end($, 'x1')
+  await start($, 'x2', w.submitted[0].text)
+  await clock.advance(60_000)
+  expect(await ui.find({ type: 'Text', text: 'Checking…' })).toBeDefined()
+  await ui.press({ key: 'reload' })
+  expect(w.submitted.length).toBe(1)
+  await end($, 'x2')
+  expect(await ui.find({ type: 'Text', text: 'Checking…' })).toBe(undefined)
+  await ui.unmount()
+})
+
 test('a look at the rows in the turn of a reload counts as the check: the time is stamped and no model is called', async ($, on) => {
   const { clock, w } = world(on)
   on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
