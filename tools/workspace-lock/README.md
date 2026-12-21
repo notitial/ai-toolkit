@@ -49,9 +49,14 @@ spelling, and a control run with no allow entry, which prompts.
   mutator at a time). On one machine this also means only one heavy build runs at once.
 - **Shared working copy, not worktrees.** The lock guards the single working copy's checked-out
   branch state + build env. A single copy contains the blast radius if coordination hiccups.
-- **Dot-prefixed folder** (default `$PWD/.workspace-lock/`, created on first use; an env-set
-  `WORKSPACE_LOCK_DIR` **must be absolute** — a relative value dies, so the lock path can never
-  silently depend on where a fresh shell starts):
+- **One rule for which lock**, the same for every verb and for the guard: `WORKSPACE_LOCK_DIR` when set (it
+  **must be absolute**, a relative value dies), else the nearest **held** lock up from the current folder, else
+  `.workspace-lock/` at the nearest ancestor with a `.git` (a folder, or the file of a submodule or worktree), else in
+  the current folder. So every verb works from any subfolder, and an empty `.workspace-lock/` left in one is ignored. A
+  lock in a bare `.archive/` folder (no `.git` between) is skipped, and `acquire` refuses to make one. The script and
+  the guard each hold a copy of this lookup, since a shared file that went missing would leave the guard letting every
+  call through; `test-lookup.sh` runs the same folders through both.
+- **Dot-prefixed folder**, created on first use:
   ```
   .workspace-lock/
     status.json              # persistent mirror: {"state":"free"} | {"state":"locked", holder…}
@@ -80,17 +85,15 @@ spelling, and a control run with no allow entry, which prompts.
   guard's walk-up fallback counts a `.workspace-lock/` **only when it holds an active `lock.d/`**,
   so a leftover free/debris folder (`status.json` + log, no `lock.d/`) does **not** arm a workspace
   and never blocks a local session, and the guard never recreates such a folder just to log a
-  denial. A mis-scoped `acquire` in an unrelated repo can still create a `$PWD/.workspace-lock`
-  while it actively holds the lock, but once released the leftover is inert. (Preventing the
-  mis-scoped acquire itself belongs at the launch layer — ensure workers carry the canonical
-  `WORKSPACE_LOCK_DIR` — not in `acquire`, which must stay able to arm a fresh workspace from its
-  `$PWD` default.)
+  denial. A lock folder above several repos guards them all only while it is held: with it free, an
+  `acquire` from inside one of them takes that repo's own lock. Set `WORKSPACE_LOCK_DIR` for a workspace
+  that must always share one.
 
 ## Usage
 
 ```bash
 export WORKSPACE_LOCK_DIR=/path/ws/.workspace-lock  # shared by all runs; MUST be absolute
-                                                          # (default: $PWD/.workspace-lock)
+                                                          # (not needed for one repo: see Model)
 
 # Take the lock (run in BACKGROUND — the wait can last hours, past the 10-min Bash-tool cap).
 # Identity goes on the command line via --id (survives fresh shells and compaction):
@@ -124,7 +127,7 @@ shorten) the holder's own lease. Ids MUST be unique per run.
 | Command | Effect |
 |---|---|
 | `acquire --id x [--repos a,b] [--task t] [--reason r] [--eta +4h] [--after-clear]` | Atomically take the lock; **reentrant** (already-mine → `ACQUIRED (already held)`, ETA refreshed, exit 0); if held by another, recheck every 30–35 s until free or `MAX_WAIT`. Exit 0 = held, 2 = gave up. An id whose lock was `clear`ed is refused (loudly) until it passes `--after-clear`, once the user agrees. |
-| `release --id x` | Release — authenticates against `lock.d/holder`; refuses on mismatch/unknown. Idempotent when the lock folder exists here and is free; **errors (non-zero) when no lock folder exists at the resolved path** (likely released from the wrong directory). A successful release removes a `cleared/x` marker. |
+| `release --id x` | Release — authenticates against `lock.d/holder`; refuses on mismatch/unknown. Works from any subfolder. Prints `FREE` when this workspace's lock is free; **errors (non-zero) when the workspace has no lock folder** (likely released from another repo). A successful release removes a `cleared/x` marker. |
 | `status` | **Read-only**: print the current state, reconciled from the authoritative `lock.d` (never creates or writes). |
 | `heartbeat --id x [--eta +2h] [--phase p]` | Update ETA/heartbeat/phase — refuses if not the holder. Past the ETA a bare heartbeat is refused: `heartbeat --eta <new>` is the **retake**. Every heartbeat **rebuilds the full locked `status.json` from the token metadata**, so a mirror stamped free by a release/re-acquire race is repaired too. |
 | `clear --id me --holder h [--check]` | Free a lock held by `h` once `WEDGE_GRACE` has passed since **both** its ETA and its last heartbeat. Compare-and-clear; never acquires; refuses an empty holder and your own lock. `--check` prints one `CLEARABLE …` / `NOT-CLEARABLE …` line and changes nothing. The guard runs `--check` and turns `CLEARABLE` into a **permission prompt**; it denies `clear` from workers, headless sessions and any non-canonical spelling. Writes `cleared/h`, logs `CLEARED`. |
@@ -133,7 +136,7 @@ shorten) the holder's own lease. Ids MUST be unique per run.
 | Var | Default | Purpose |
 |---|---|---|
 | `WORKSPACE_LOCK_ID` | *(unset)* | Holder identity fallback (`[A-Za-z0-9._-]+`) — prefer `--id`; the flag wins if both set. |
-| `WORKSPACE_LOCK_DIR` | `$PWD/.workspace-lock` | The lock folder (created on first use) — **same shared value for every run; must be absolute when set**. |
+| `WORKSPACE_LOCK_DIR` | *(unset: see Model)* | The lock folder (created on first use) — **same shared value for every run; must be absolute when set**. |
 | `WORKSPACE_LOCK_MAX_WAIT` | `28800` (8h) | Seconds `acquire` waits before giving up (exit 2). |
 | `WORKSPACE_LOCK_INIT_LEASE` | `1800` (30m) | Initial ETA when `acquire` gets no `--eta` (see below). |
 | `WORKSPACE_LOCK_WEDGE_GRACE` | `1800` (30m) | The one grace: seconds past the holder's ETA before a waiter escalates to the wedge WARN + durable log line, and past both ETA and last heartbeat before `clear` is allowed. |
@@ -162,8 +165,7 @@ escalates the `BUSY` stderr line to `WARN lock wedged since <eta>, held by <id>,
 reads. The same path fires when `lock.d` exists with an empty/missing holder (a SIGKILL corpse):
 `WARN lock wedged, holder unknown — tell the user (a human inspects and clears it)`. In both cases the waiter keeps
 waiting/timing out; it never takes the lock. When the holder's last heartbeat is past the grace
-too, the WARN line adds the `clear` command a session with a human
-can run.
+too, the WARN line adds the `clear` command, which a session with a human runs once itself.
 
 ### Expiry, retake and clear (ADR 0012)
 - **Re-arm.** Past its ETA a lock is re-armed: the guard denies the holder's own mutations (reads
@@ -171,9 +173,26 @@ can run.
 - **Retake.** The holder (any team member, for a team slug) runs `heartbeat --id x --eta <new>`.
   No prompt: it is its own lock and still held.
 - **Clear.** After `WEDGE_GRACE` past both the ETA and the last heartbeat (`lock.d/heartbeat_epoch`;
-  missing counts as stale), another interactive session runs `clear --id me --holder x`; the guard
-  asks the user with the holder, ETA, heartbeat and lock dir. The cleared id's next `heartbeat`,
+  missing counts as stale), the interactive session that finds the lock runs `clear --id me --holder x`
+  once itself, as one plain call from inside the repo, rather than handing the command over: the guard
+  asks the user with the holder, ETA, heartbeat and lock dir, and the lock is cleared only on their yes. A
+  refused prompt is not retried. The cleared id's next `heartbeat`,
   `release` or `acquire` fails loudly naming who cleared it — the retake cannot follow a clear.
+
+### Session end
+The guard also runs on `SessionEnd` (an entry with no matcher in the settings template). When the holder is exactly
+`solo-<first 8 characters of the ending session's id>`, it runs the script's `release` for it and writes one
+`SESSION-END` line to the log. A team's slug and another session's lock are never freed this way, and it never asks.
+
+What it does not cover:
+- A hard kill (SIGKILL) or a crash fires no `SessionEnd`. That lock goes stale and `clear` frees it.
+- `/clear`, a switch with `/resume`, a window reload and closing the window end the session too: a session that comes
+  back must acquire again.
+- One conversation open in two processes has one session id: when either ends, the lock is freed for both.
+- A build that outlives its session runs on without the lock, and a background `acquire` that outlives it can still win
+  the lock afterwards.
+- A session that ends halfway leaves half-done files; the next holder sees them in `git_status`.
+- The lock is looked up from the session's folder at its end, so a session that ends in another repo leaves it held.
 
 ### Heartbeat before a human-paced wait
 Wedge detection and expiry key on the holder's ETA and last heartbeat. An *interactive* holder that
@@ -205,11 +224,12 @@ protocol in a fresh interactive session.
   chars in field values are escaped/stripped; `WORKSPACE_LOCK_ID` is restricted to `[A-Za-z0-9._-]`.
 - **Same-machine, same-filesystem only.** `O_EXCL` create is not guaranteed atomic over networked FS.
 - **Workspace root must not sit under a `.archive` path component without an intervening `.git`
-  marker** — such a root can be neither armed nor guarded (the guard's `.archive` exemption
-  swallows it: arm refuses, guard skips — symmetric). Keep the lock at a true repo/workspace root.
+  marker**: `acquire` refuses such a root and the guard skips it.
 
 ## Tests
 
 `bash tools/workspace-lock/test-acquire.sh` (about 1.5 min) runs the acquire wait loop and `clear` for real.
 `bash tools/workspace-lock/test-guard.sh` runs the guard hook: the reads a non-holder may run, scratch writes, the
 lock-script exemption, the re-arm and the clear prompt.
+`bash tools/workspace-lock/test-lookup.sh` (a few seconds) runs the guard and the script together from subfolders,
+nested repos and `.archive/`, and the session end.

@@ -2,6 +2,7 @@
 # Pre-tool-use hook: enforces the workspace lock. In a lock-guarded workspace a session may mutate
 # only while it holds the lock. Configured in ~/.claude/settings.json for PreToolUse with matcher:
 #   Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__git-mcp__.*
+# and for SessionEnd with no matcher: a session that ends frees its own solo lock (session_end).
 #
 # The lock is cooperative (ADR 0012). This guard catches a session that forgot the protocol; it
 # does not try to stop one that works around it. When in doubt it denies, and the deny reason says
@@ -9,7 +10,8 @@
 #
 # Which workspace: WORKSPACE_LOCK_DIR (absolute, and only when the target is inside its workspace
 # or one of the lock's --repos), else the nearest .workspace-lock/ up from the target that holds
-# lock.d/ (a lock is held there). None found: not guarded, allow.
+# lock.d/ (a lock is held there). None found: not guarded, allow. A call to the lock script acts on
+# the lock the script itself finds (script_lock_dir), which is the same one from any subfolder.
 #
 # Who holds it: an `acquire --id <slug>` call registers this session (sessions/<session_id> holds
 # the slug; a `release` whose id, --id or else WORKSPACE_LOCK_ID, is the holder's removes it). The
@@ -19,10 +21,8 @@
 # What a non-holder may still do: read (a short allowlist of read commands, below), write under
 # the workspace's own .archive/ (or a .archive/ in a --repos member), or a temp dir or another .archive/ outside any guarded workspace
 # (a quoted-heredoc `cat >` / `cat >>` to such a path included), and run
-# the lock script (but not acquire below the workspace root while WORKSPACE_LOCK_DIR is unset: the
-# script would create a second lock there). A holder past its
-# ETA is re-armed: its own mutations are denied until it runs `heartbeat --eta <new>`. Freeing someone else's long-dead lock
-# goes through `clear`, which this guard turns into a permission prompt. Only the plain call is
+# the lock script. A holder past its ETA is re-armed: its own mutations are denied until it runs
+# `heartbeat --eta <new>`. Freeing someone else's long-dead lock goes through `clear`, which this guard turns into a permission prompt. Only the plain call is
 # gated (a compound, redirected or cd-prefixed one is denied); a wrapped spelling (an env prefix,
 # `bash -c`, a subshell) gets past it, a known gap outside ADR 0012's cooperative threat model.
 #
@@ -31,6 +31,7 @@
 set -f   # word-splitting a command must never glob against the cwd
 
 LOCK_SCRIPT_HINT='$HOME/.claude/tools/workspace-lock.sh'
+LS_PATH="$HOME/.claude/tools/workspace-lock.sh"
 
 static_deny() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"workspace-lock-guard: %s"}}\n' "$1"
@@ -105,6 +106,17 @@ under_archive() {
   return 1
 }
 
+# script_lock_dir: the lock a call to the lock script from $CWD acts on. The script's own rule (find_lock_dir in
+# workspace-lock.sh; change both): WORKSPACE_LOCK_DIR, else the nearest held lock, else the git root, else the cwd.
+script_lock_dir() {
+  case "${WORKSPACE_LOCK_DIR:-}" in /*) printf '%s' "$WORKSPACE_LOCK_DIR"; return ;; esac
+  _held=$(walk_up "$CWD")
+  [ -z "$_held" ] || { printf '%s' "$_held"; return; }
+  _d=$CWD
+  while [ -n "$_d" ] && [ ! -e "$_d/.git" ]; do _d=${_d%/*}; done
+  printf '%s' "${_d:-$CWD}/.workspace-lock"
+}
+
 # resolve_lock_dir <dir>: WORKSPACE_LOCK_DIR when <dir> is in its workspace or in one of the
 # lock's --repos; otherwise the walk up. A stray WORKSPACE_LOCK_DIR is ignored.
 resolve_lock_dir() {
@@ -140,15 +152,6 @@ holder_note() {
   _n=$(head -n1 "$LOCK_DIR/lock.d/phase" 2>/dev/null | LC_ALL=C tr -cd '[:print:]' | LC_ALL=C tr -d '"\\' | cut -c1-80)
   [ -n "$_n" ] && printf " holder's note: \"%s\"." "$_n"
 }
-# below_root: WORKSPACE_LOCK_DIR is unset and the cwd is below the lock's workspace root, where the lock
-# script would create a second lock instead of using this one.
-below_root() {
-  case "${WORKSPACE_LOCK_DIR:-}" in /*) return 1 ;; esac
-  _root=$(dirname "$LOCK_DIR")
-  case "$CWD" in "$_root"/*) return 0 ;; esac
-  return 1
-}
-BELOW_ROOT_MSG='WORKSPACE_LOCK_DIR is unset and this cwd is below the workspace root, so the lock script would create a second lock here. Do not acquire here; tell the user the workspace is mis-armed.'
 holder_expired() {
   _e=$(head -n1 "$LOCK_DIR/lock.d/eta_epoch" 2>/dev/null)
   case "$_e" in ''|*[!0-9]*) return 1 ;; esac
@@ -181,7 +184,6 @@ guard_mutation() {
   [ -n "$_id" ] || { [ -n "$SID" ] && _id="solo-$(printf '%s' "$SID" | cut -c1-8)"; }
   [ -n "$_id" ] || _id="<your-lock-id>"
   _hint="Announce this block to the user, then run ${LOCK_SCRIPT_HINT} acquire --id ${_id} --eta <expected-duration> in the BACKGROUND, wait for ACQUIRED, then retry this exact call. Never remove lock.d yourself."
-  below_root && _hint="$BELOW_ROOT_MSG Never remove lock.d yourself."
   _read=""
   case "$1" in Bash*) _read=" If this command was read-only, use the Read/Grep tools or a simpler read-only form instead of acquiring.$(runner_note)" ;; esac
   _hint="$_hint$_read"
@@ -208,10 +210,10 @@ guard_mutation() {
     guard_log "BLOCKED ${SID:-unknown} wanted $1 - held by $_h$_why"
     case "$_h" in
       solo-*) ;;
-      *) [ -z "$_me" ] && ! below_root &&
+      *) [ -z "$_me" ] &&
            deny "a team run holds this workspace's lock: held by '$_h' (ETA: $(lock_eta)).$(holder_note) Tell the user. Don't take a solo id, and join with ${LOCK_SCRIPT_HINT} acquire --id $_h --eta <realistic> only if whoever started this team told you to. Never remove lock.d yourself.$_read" ;;
     esac
-    deny "this workspace is lock-guarded and the lock is held by '$_h' (ETA: $(lock_eta)).$(holder_note) $_hint If that holder's ETA and last heartbeat are both long past, ${LOCK_SCRIPT_HINT} clear --id ${_id} --holder $_h asks the user to free it."
+    deny "this workspace is lock-guarded and the lock is held by '$_h' (ETA: $(lock_eta)).$(holder_note) $_hint If that holder's ETA and last heartbeat are both long past, run ${LOCK_SCRIPT_HINT} clear --id ${_id} --holder $_h once yourself, as one plain call from inside this repo: it opens the user's prompt and frees the lock only on their yes. Never retry a refused prompt."
   fi
   guard_log "BLOCKED ${SID:-unknown} wanted $1 - lock free, session has not acquired it$_why"
   deny "this workspace is lock-guarded and the lock is FREE, but this session has not acquired it: every session must hold the lock before mutating. $_hint"
@@ -433,8 +435,8 @@ scratch_only() {
 # The installed lock script, spelled with $HOME, ${HOME}, ~ or as the path.
 is_lock_script() {
   case "$1" in
-    '$HOME/.claude/tools/workspace-lock.sh'|'${HOME}/.claude/tools/workspace-lock.sh'|'~/.claude/tools/workspace-lock.sh'|"$HOME/.claude/tools/workspace-lock.sh")
-      LS_PATH="$HOME/.claude/tools/workspace-lock.sh"; return 0 ;;
+    '$HOME/.claude/tools/workspace-lock.sh'|'${HOME}/.claude/tools/workspace-lock.sh'|'~/.claude/tools/workspace-lock.sh'|"$LS_PATH")
+      return 0 ;;
   esac
   return 1
 }
@@ -563,7 +565,6 @@ acquire_call() {
     '') deny "acquire must be run as: ${LOCK_SCRIPT_HINT} acquire --id <slug> [--eta ...]; the --id is how the guard registers this session." ;;
     *[!A-Za-z0-9._-]*) deny "acquire --id must match [A-Za-z0-9._-]+." ;;
   esac
-  below_root && deny "$BELOW_ROOT_MSG"
   if [ -n "$SID" ]; then
     mkdir -p "$LOCK_DIR/sessions" 2>/dev/null && printf '%s\n' "$_slug" > "$LOCK_DIR/sessions/$SID" 2>/dev/null \
       || echo "workspace-lock-guard: could not register this session" >&2
@@ -669,8 +670,7 @@ handle_bash() {
   FIRST="${1:-}"; SUB="${2:-}"
   case "$FIRST" in bash|sh|zsh) is_lock_script "$SUB" && { FIRST=$SUB; SUB="${3:-}"; } ;; esac
   if is_lock_script "$FIRST"; then
-    case "${WORKSPACE_LOCK_DIR:-}" in /*) LOCK_DIR=$WORKSPACE_LOCK_DIR ;; *) LOCK_DIR=$(walk_up "$CWD") ;; esac
-    [ -n "$LOCK_DIR" ] || LOCK_DIR="$CWD/.workspace-lock"   # the script's own default
+    LOCK_DIR=$(script_lock_dir)
     # Only a single plain call: no second command, substitution or redirect into the workspace.
     _segs=$(split_command "$(strip_redirects "$CMD")")
     [ "$(printf '%s\n' "$_segs" | grep -c .)" = 1 ] && lock_call
@@ -718,7 +718,19 @@ guard_git_mcp() {
 }
 MODE=$(jqin '.tool_input.mode // empty')
 
+# session_end: frees the lock of the session that ends, and only that one: the holder must be exactly this session's
+# solo id, so never a team's or another session's lock. The script's release does it (it checks the holder again,
+# frees the mirror and renames lock.d away). A hard kill or a crash fires no SessionEnd: then `clear` is the way.
+session_end() {
+  LOCK_DIR=$(script_lock_dir); _me="solo-${SID:0:8}"
+  [ -n "$SID" ] && [ "$(holder)" = "$_me" ] || exit 0
+  _res=$(WORKSPACE_LOCK_DIR=$LOCK_DIR "$LS_PATH" release --id "$_me" 2>&1) && rm -f "$LOCK_DIR/sessions/$SID" 2>/dev/null
+  guard_log "SESSION-END sid=$SID $_res"
+  exit 0
+}
+
 case "$TOOL" in
+  '') [ "$(jqin '.hook_event_name // empty')" != SessionEnd ] || session_end ;;
   Bash) handle_bash ;;
   Edit|Write|MultiEdit|NotebookEdit)
     TARGET=$(jqin '.tool_input.file_path // .tool_input.notebook_path // empty')

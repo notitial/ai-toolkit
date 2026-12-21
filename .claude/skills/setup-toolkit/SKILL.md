@@ -200,7 +200,7 @@ Add every template `enabledPlugins` entry the live object lacks.
 
 ### Hooks
 
-Read the template's `hooks` object (PreToolUse, PostToolUse, PostToolUseFailure, SessionStart), which references the scripts linked in Step 2.
+Read the template's `hooks` object (PreToolUse, PostToolUse, PostToolUseFailure, SessionStart, SessionEnd), which references the scripts linked in Step 2.
 
 - **Skip a hook that is not executable**, whether new or already wired (the merge never removes a wired one): a skipped script still logs a hook error on every tool call. Name it in the report as a control that is off; the next run after the fix wires it.
 - **No `hooks` key live:** add the template's `hooks` without its `_comment` keys. **A `hooks` key live:** merge, adding each template entry not present, matching on the **(event key, `matcher`, script path) triple**; never remove a custom hook.
@@ -210,7 +210,7 @@ Read the template's `hooks` object (PreToolUse, PostToolUse, PostToolUseFailure,
 **Drift assertion (run every time, after the merge; fail loud; against the staged file until the person has run the copy, then against the live one).** For every hook script in the roster (`hooks/<name>.sh` lines), assert both:
 
 1. **Symlinked:** `~/.claude/hooks/<name>.sh` exists, resolves to the repo copy and is executable.
-2. **Matcher-wired with the exact template matcher under EVERY event the template registers it on:** for each event key where the template references `$HOME/.claude/hooks/<name>.sh`, the file has an entry under that same event key referencing that script, with a `matcher` byte-identical to the template's. Presence is not enough: a stale matcher (missing a newly guarded tool) leaves the control partially dead. Assert per event, not per script: a script on three events live on only one is worse than uninstalled.
+2. **Matcher-wired with the exact template matcher under EVERY event the template registers it on:** for each event key where the template references `$HOME/.claude/hooks/<name>.sh`, the file has an entry under that same event key referencing that script, with a `matcher` byte-identical to the template's. Presence is not enough: a stale matcher (missing a newly guarded tool) leaves the control partially dead. Assert per event, not per script: a script on three events live on only one is worse than uninstalled. `workspace-lock-guard.sh` is on two: `PreToolUse`, and `SessionEnd` with no `matcher` key (every end reason), where a live entry must have none or an empty one.
 
 Report each failure in the summary: `DRIFT: <script> unsymlinked` / `not executable (this control is OFF until a PR commits it as 100755)` / `unwired on <event>` / `matcher differs on <event> — live: <live>, template: <template>`, and do not report the hooks section as "Already configured" while any assertion fails. A hook script in the repo with no template matcher entry is also a loud failure (roster and template out of step), and `status` reports it as not wired.
 

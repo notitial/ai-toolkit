@@ -72,6 +72,7 @@ suites() {
   suite claude-proxy         0 python3                               'python3 -I -B tools/claude-proxy/test-claude-proxy.py'
   suite statusline           0 jq                                    'bash tools/test-statusline.sh'
   suite workspace-lock-guard 0 bash                                  'bash tools/workspace-lock/test-guard.sh'
+  suite workspace-lock-lookup 0 bash                                 'bash tools/workspace-lock/test-lookup.sh'
   suite workspace-lock-wait  1 bash                                  'bash tools/workspace-lock/test-acquire.sh'
   suite ait                  0 zsh                                   'bash tools/test-ait.sh'
   suite overview             0 bash                                  'bash tools/overview/test.sh'

@@ -33,15 +33,14 @@ session that learns the slug from joining, so use it only among sessions that tr
 
 ## Which lock is yours to take
 
-Acquire only when the lock script and the guard land on the **same** lock; otherwise you create a second lock and
-two sessions stop serializing. Both must hold, except as a cross-repo worker (below):
+The script and the guard find the lock by one rule: `WORKSPACE_LOCK_DIR` when set, else the nearest held lock up
+from your cwd, else the root of the git repo you are in. So any subfolder of a repo will do for every lock call. The
+lock belongs to where you run the call, not to the files you mean to change: to change files in another repo, run
+`acquire` from inside that repo. A workspace that spans several repos needs `WORKSPACE_LOCK_DIR`: without it each repo
+takes its own lock whenever the outer one is free.
 
-1. The workspace root (the folder holding `.workspace-lock/`) is your cwd or above it.
-2. `WORKSPACE_LOCK_DIR` points at that lock, or your cwd is the root itself (the script defaults to
-   `$PWD/.workspace-lock`).
-
-A `WORKSPACE_LOCK_DIR` pointing outside your tree that you were not told about: ignore it. The guard ignores it
-too.
+A `WORKSPACE_LOCK_DIR` pointing outside your tree that you were not told about: the guard ignores it for your files,
+but the lock script would use it. Don't acquire; tell the user.
 
 ### Cross-repo worker (open team only)
 
@@ -58,3 +57,7 @@ too.
 - Don't poll `status` just to keep your context warm. A cold first turn after `ACQUIRED` is usually cheaper.
 - `heartbeat == acquired_at` right after an acquire is normal; the holder hasn't declared its ETA yet.
 - If a lock call prints `WARN`, do what it says.
+- **A stale lock:** when the `WARN` line or a guard deny names the `clear` command, run it once yourself, as one plain
+  call from inside the repo. It opens the user's prompt and clears only on their yes, so don't hand the command over
+  first. If the prompt is refused, stop there: never retry it. A lock whose holder is unknown can't be cleared this
+  way; tell the user.

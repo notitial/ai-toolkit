@@ -26,7 +26,8 @@
 #                  without -w or -g, so a secret is never read.
 #   links          every agent, hook, rule, global skill and tool script with no link under ~/.claude, or a wrong one;
 #                  a hook, the lock script or the claude wrapper that is not executable, since those run by their path; a hook no entry
-#                  in ~/.claude/settings.json runs (presence only: /setup-toolkit compares events and matchers).
+#                  in ~/.claude/settings.json runs (presence only: /setup-toolkit compares events and matchers,
+#                  so only it notices that the lock guard's SessionEnd entry is missing).
 #   overview       the optional chat overview: reported only when ~/.claude/skills/overview is a link that does not
 #                  lead to tools/overview/plugin in this checkout, or leads nowhere. No link, or a plain folder, says nothing.
 # Tests: bash tools/test-install-copies.sh. The ICOPIES_* overrides are honoured only when ICOPIES_TESTING=1.

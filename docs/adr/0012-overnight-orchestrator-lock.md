@@ -1,7 +1,7 @@
 # 12. Workspace Lock
 
 **Status:** accepted
-**Date:** 2026-07-03 · **Amended:** 2026-10-26 (expiry, retake and the prompted `clear`), 2026-11-13 (arm step moved out), 2026-11-14 (owned team), 2026-11-19 (session lock: owned team and shared slugs removed), 2026-11-22 (fewer false denies for reads and scratch heredocs; scratch judged by workspace, not spelling)
+**Date:** 2026-07-03 · **Amended:** 2026-10-26 (expiry, retake and the prompted `clear`), 2026-11-13 (arm step moved out), 2026-11-14 (owned team), 2026-11-19 (session lock: owned team and shared slugs removed), 2026-11-22 (fewer false denies for reads and scratch heredocs; scratch judged by workspace, not spelling), 2026-12-21 (one lookup for script and guard; an ended session frees its own lock)
 
 ## Context
 
@@ -92,6 +92,28 @@ them:
 The change lands in stages: remove the owned team, replace the Bash read check, then key the lock on the session id.
 Until the last stage merges, the code still uses typed slugs; the text above describes the end state.
 
+### Amendment 2026-12-21: two parts of the end state, built early
+
+A session took the lock at a repo root and ran `release` from a subfolder that held an empty, leftover
+`.workspace-lock/`. The script looked only in its current folder, printed `FREE` and exited 0; the root lock stayed held
+for hours after the session had ended. Two rules for "which lock" (the guard walked up, the script did not) and no link
+between a session's end and its lock made that possible.
+
+Built now, on the typed slugs:
+
+- **One lookup.** Every verb of the script, and the guard when it handles a call to the script, uses
+  `WORKSPACE_LOCK_DIR`, else the nearest held lock up the tree, else `.workspace-lock/` at the nearest ancestor with a
+  `.git`, else the current folder. The guard's refusal to acquire below the root is gone with the reason for it.
+- **Session end.** The guard handles SessionEnd and frees the lock when the holder is exactly
+  `solo-<first 8 characters of the session id>`, never a team's slug.
+- **The prompted `clear` is the finder's to run.** A session that meets a stale lock runs `clear` once itself, which
+  opens the user's prompt, instead of handing the command over. It never retries a refused prompt.
+
+Not built, still the end state: the session id as the holder; a workspace that is always the git root and is armed by a
+folder a person creates (today the script creates it, and a held lock in a folder above still counts); `lock.d/seen` in
+place of the heartbeat; and the removal of `WORKSPACE_LOCK_DIR`, `--repos`, `WORKSPACE_LOCK_ID`, the `sessions/`
+registration, the `status.json` mirror and the `workspace-lock-protocol` skill.
+
 ## Consequences
 
 - Mutating work is serial: total wall-clock is the sum of the runs, and the machine never runs two heavy builds at once.
@@ -117,7 +139,9 @@ Until the last stage merges, the code still uses typed slugs; the text above des
   - A holder blocked inside one Bash call longer than ETA plus grace looks stale; the user still decides at the
     `clear` prompt.
   - SessionEnd frees the lock on any stop, including one that is later resumed; a session that stopped mid-change
-    leaves a dirty tree that the next holder sees in `git_status`.
+    leaves a dirty tree that the next holder sees in `git_status`, and a build that outlives its session runs without
+    the lock. A hard kill or a crash fires no SessionEnd, and a session whose folder at its end is outside the repo is
+    not matched to its lock: both leave it to `clear`.
   - A session id that differs between the hook and the Bash environment would mismatch holder and caller. The tests
     probe that they match, for subagents too.
   - A Bash command's guardedness follows its cwd; hard links and symlink swaps are outside the cooperative threat
