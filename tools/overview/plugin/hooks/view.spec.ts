@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test'
 import { fake, HOME, T0 } from '../test/fake.ts'
 import { hear, resetCheck, turnEnd } from './check.ts'
 import type { Item } from './rules.ts'
-import { parseDoc } from './rules.ts'
+import { apply, parseDoc, REPEAT_MS } from './rules.ts'
 import { getView } from './store.ts'
 import { clicked, COMMAND, SCREEN, TOOL, WHY } from './texts.ts'
 import { clickedRow, ended, heard, openDoc, sync, overview, useTool } from './view.ts'
@@ -444,13 +444,15 @@ test("/clear keeps an off choice right after a plugin reload, and when the old c
   assert.equal(docOf(g, NEW)?.off, true)
 })
 
-test("a row the small model wrote stays its own when the agent only links a document to it", async () => {
+test("a row the small model wrote stays its own when the agent only links a document to it, and the check cannot close it for a while", async () => {
   const f = fake()
   f.file(P(), list([item('t1', 'Read the plan')]))
   f.file('/w/plan.md', 'x')
   f.say('assistant', '', [{ tool: 'Write', input: { file_path: '/w/plan.md' } }])
   await useTool(f.$, { update: [{ id: 't1', text: 'Read the plan', doc: '/w/plan.md' }] })
-  assert.deepEqual([docOf(f)?.items[0]?.doc, docOf(f)?.items[0]?.set], ['/w/plan.md', undefined])
+  assert.deepEqual([docOf(f)?.items[0]?.doc, docOf(f)?.items[0]?.set], ['/w/plan.md', { by: 'claude', at: T0 }])
+  assert.equal(apply(docOf(f)!, { add: [], done: ['t1'] }, T0 + 1).doc.items[0]?.done, undefined)
+  assert.equal(apply(docOf(f)!, { add: [], done: ['t1'] }, T0 + REPEAT_MS).doc.items[0]?.done?.by, 'claude')
   await useTool(f.$, { update: [{ id: 't1', text: 'Read the export plan' }] })
   assert.equal(docOf(f)?.items[0]?.set?.by, 'agent')
 })

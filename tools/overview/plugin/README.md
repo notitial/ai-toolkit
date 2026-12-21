@@ -34,7 +34,7 @@ One file per chat: `~/.claude/overview/<session id>.json` (the folder is `OVERVI
 
 - `kind`: `you`, `work`, `wait` or `note` (an update).
 - `doc`: on a `you` row only, the path of the one `.md` or `.html` file it is about, written by Claude in that chat. A press on its name opens a `.html` in the browser and a `.md` in VS Code, on macOS only; elsewhere the plugin says that it could not open it.
-- `set`: who last set the row by hand, the chat's agent or the person (`you`). Without it, the check added the row.
+- `set`: who last set the row by hand, the chat's agent or the person (`you`); `claude` when the agent touched the row, such as to link a document, and left the check's text as it was. Without it, the check added the row.
 - `done`: who closed the row and when: `you` (the person), `claude` (the check) or `agent` (the chat's agent). `dismissed` is the person too: older files have it, and it is no longer written. `known`: what the chat's agent was told about it.
 - `checked`: when the last check landed. `spend`: what the checks cost, in tokens; `skips` are turns with no model call because the agent kept the overview itself.
 - `late`, `off`: a notice, and the person's own on or off.

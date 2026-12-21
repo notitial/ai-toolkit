@@ -220,7 +220,7 @@ test('a version 1 file reads as version 2; the new fields are checked', () => {
   const ok = { v: 2, about: 'x', checked: T, spend: { checks: 1, skips: 0, in: 1, out: 1 }, n: 1, items: [{ id: 't1', kind: 'you', text: 'Read the plan', doc: '/w/a.md', at: T, set: { by: 'agent', at: T } }] }
   assert.deepEqual(parseDoc(JSON.stringify(ok)), { ...ok, about: ABOUT })
   for (const bad of [{ ...ok, checked: 'x' }, { ...ok, spend: { checks: -1, skips: 0, in: 0, out: 0 } }, { ...ok, spend: { checks: 1 } },
-    { ...ok, items: [{ ...ok.items[0], set: { by: 'claude', at: T } }] }, { ...ok, items: [{ ...ok.items[0], set: { by: 'agent' } }] }, { ...ok, items: [{ ...ok.items[0], done: { by: 'agent', at: T, x: 1 } }] },
+    { ...ok, items: [{ ...ok.items[0], set: { by: 'dismissed', at: T } }] }, { ...ok, items: [{ ...ok.items[0], set: { by: 'agent' } }] }, { ...ok, items: [{ ...ok.items[0], done: { by: 'agent', at: T, x: 1 } }] },
     { ...ok, items: [{ ...ok.items[0], doc: '/w/a.sh' }] }, { ...ok, items: [{ ...ok.items[0], doc: '/w/../a.md' }] }, { ...ok, items: [{ ...ok.items[0], kind: 'note' }] }, { ...ok, items: [{ id: 't1', kind: 'file', text: '/w/a.md', at: T }] }]) {
     assert.equal(parseDoc(JSON.stringify(bad)), undefined, JSON.stringify(bad))
   }

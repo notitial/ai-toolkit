@@ -43,7 +43,7 @@ export function clean(text: string): string {
 function isItem(x: unknown): x is Item {
   if (!isObj(x) || !hasOnly(x, ['id', 'kind', 'text', 'doc', 'at', 'set', 'done', 'known'])) return false
   const s = x.set
-  if (s !== undefined && !(isObj(s) && hasOnly(s, ['by', 'at']) && (s.by === 'agent' || s.by === 'you') && isNum(s.at))) return false
+  if (s !== undefined && !(isObj(s) && hasOnly(s, ['by', 'at']) && ['agent', 'you', 'claude'].includes(s.by as string) && isNum(s.at))) return false
   if (typeof x.id !== 'string' || !/^t\d{1,9}$/.test(x.id) || !KINDS.includes(x.kind as Kind) || !isNum(x.at)) return false
   if (typeof x.text !== 'string' || x.text === '' || clean(x.text) !== x.text) return false
   if (x.doc !== undefined && !(x.kind === 'you' && isDoc(x.doc))) return false
@@ -129,7 +129,7 @@ export function apply(doc: Doc, ans: Answer, now: number): { doc: Doc; added: st
 }
 
 // The agent's tool, in this order: close (an open row's id or its exact text, any case), rewrite (an open row's id and its new text), add. What it touches
-// is marked as set by the agent, except a row whose text stays another's word for word (`clicked` quotes the agent's own only), and for REPEAT_MS after, the check can neither close nor add it again. The caller has checked each `doc`.
+// is marked as set by the agent, or still by whoever wrote its text when that stays word for word (`clicked` quotes the agent's own only), and for REPEAT_MS after, the check can neither close nor add it again. The caller has checked each `doc`.
 export type Edit = { add?: { kind: string; text: string; doc?: string }[]; update?: { id: string; text: string; doc?: string }[]; close?: string[] }
 export function agentEdit(doc: Doc, e: Edit, now: number): { doc: Doc; missing: string[] } {
   let next = age(doc, now)
@@ -143,7 +143,7 @@ export function agentEdit(doc: Doc, e: Edit, now: number): { doc: Doc; missing: 
   for (const u of e.update ?? []) {
     const text = clean(u.text)
     if (find(u.id)?.id !== u.id.trim() || text === '') missing.push(u.id)
-    else next = { ...next, items: next.items.map(i => (i.id === u.id.trim() ? { ...i, text, ...(i.kind === 'you' && isDoc(u.doc) ? { doc: u.doc } : {}), at: i.kind === 'wait' ? i.at : now, ...(text === i.text && i.set?.by !== 'agent' ? {} : { set: { by: 'agent' as const, at: now } }) } : i)) }
+    else next = { ...next, items: next.items.map(i => (i.id === u.id.trim() ? { ...i, text, ...(i.kind === 'you' && isDoc(u.doc) ? { doc: u.doc } : {}), at: i.kind === 'wait' ? i.at : now, set: { by: text === i.text ? (i.set?.by ?? 'claude') : ('agent' as const), at: now } } : i)) }
   }
   for (const a of (e.add ?? []).slice(0, ADD_MAX)) {
     if (!KINDS.includes(a.kind as Kind)) missing.push(a.text)

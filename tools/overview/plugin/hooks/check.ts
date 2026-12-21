@@ -206,7 +206,8 @@ async function checkOnce($: any, t: Turn, landed: Landed): Promise<boolean> {
   })
   if (r === 'unreadable') return false
   if (r.doc.off === true) return true
-  if (r.isSaved && rows.uuid !== undefined && (await isMine($, t))) await setCursor($, { sid, uuid: rows.uuid })
+  // The rows are saved: a cursor that cannot be moved is no failed check, or all this would be sent again.
+  if (r.isSaved && rows.uuid !== undefined && (await isMine($, t).catch(() => false))) await setCursor($, { sid, uuid: rows.uuid }).catch(() => undefined)
   await show(r.doc, added)
   return r.isSaved
 }

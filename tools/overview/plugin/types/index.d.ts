@@ -2,8 +2,9 @@ export type Kind = 'you' | 'work' | 'wait' | 'note'
 // Who closed a row: the person, the overview's check, or the chat's agent through its tool. `dismissed` is the person too, in older files only: read, never written.
 export type By = 'you' | 'claude' | 'dismissed' | 'agent'
 // `doc`: on a "you" row only, the path of the one document it is about.
-// `set`: who last set the row by hand, and when: the chat's agent through its tool (added or rewritten), or the person (reopened). Absent: the check added it.
-export type Item = { id: string; kind: Kind; text: string; doc?: string; at: number; set?: { by: 'agent' | 'you'; at: number }; done?: { by: By; at: number }; known?: 'done' | 'open' }
+// `set`: who last set the row by hand, and when: the chat's agent through its tool (added or rewritten), or the person (reopened).
+// `claude`: the agent touched the row, but its text is still the check's. Absent: the check added it.
+export type Item = { id: string; kind: Kind; text: string; doc?: string; at: number; set?: { by: 'agent' | 'you' | 'claude'; at: number }; done?: { by: By; at: number }; known?: 'done' | 'open' }
 export type Late = 'check' | 'full' | 'unsaved'
 // What the checks of this chat cost: checks run, turns skipped because the agent kept the overview itself, and the model's tokens.
 export type Spend = { checks: number; skips: number; in: number; out: number }

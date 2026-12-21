@@ -463,6 +463,21 @@ test("a check that fails outside the model call keeps the person's messages too:
   }
 })
 
+test('a cursor that cannot be moved is still a check that landed: its rows are drawn and the next turn the agent kept calls no model', async () => {
+  const f = setup()
+  const set = f.$.state.set
+  f.$.state.set = async (...a: Parameters<typeof set>) => {
+    if (a[0].key === 'cursor') throw new Error('no')
+    return set(...a)
+  }
+  f.h.answers.push(ans(['Merge PR 11']))
+  await f.turn('one', 'first')
+  assert.deepEqual(f.lands, [{ sid: SID, added: ['t1'] }])
+  toolUsed()
+  await f.turn('two', 'second')
+  assert.equal(f.h.prompts.length, 1)
+})
+
 test('a result that cannot be drawn is still a check that landed: its messages are not sent again', async () => {
   const f = setup()
   f.h.answers.push(ans(), ans())
