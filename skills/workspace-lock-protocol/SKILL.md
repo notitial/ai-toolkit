@@ -36,7 +36,8 @@ session that learns the slug from joining, so use it only among sessions that tr
 The script and the guard find the lock by one rule: `WORKSPACE_LOCK_DIR` when set, else the nearest held lock up
 from your cwd, else the root of the git repo you are in. So any subfolder of a repo will do for every lock call. The
 lock belongs to where you run the call, not to the files you mean to change: to change files in another repo, run
-`acquire` from inside that repo.
+`acquire` from inside that repo. A workspace that spans several repos needs `WORKSPACE_LOCK_DIR`: without it each repo
+takes its own lock whenever the outer one is free.
 
 A `WORKSPACE_LOCK_DIR` pointing outside your tree that you were not told about: the guard ignores it for your files,
 but the lock script would use it. Don't acquire; tell the user.

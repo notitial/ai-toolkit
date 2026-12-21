@@ -54,8 +54,8 @@ spelling, and a control run with no allow entry, which prompts.
   `.workspace-lock/` at the nearest ancestor with a `.git` (a folder, or the file of a submodule or worktree), else in
   the current folder. So every verb works from any subfolder, and an empty `.workspace-lock/` left in one is ignored. A
   lock in a bare `.archive/` folder (no `.git` between) is skipped, and `acquire` refuses to make one. The script and
-  the guard each hold a copy of this lookup (a hook is linked alone into `~/.claude/hooks/`); `test-lookup.sh` runs
-  the same folders through both.
+  the guard each hold a copy of this lookup, since a shared file that went missing would leave the guard letting every
+  call through; `test-lookup.sh` runs the same folders through both.
 - **Dot-prefixed folder**, created on first use:
   ```
   .workspace-lock/
@@ -188,6 +188,7 @@ What it does not cover:
 - A hard kill (SIGKILL) or a crash fires no `SessionEnd`. That lock goes stale and `clear` frees it.
 - `/clear`, a switch with `/resume`, a window reload and closing the window end the session too: a session that comes
   back must acquire again.
+- One conversation open in two processes has one session id: when either ends, the lock is freed for both.
 - A build that outlives its session runs on without the lock, and a background `acquire` that outlives it can still win
   the lock afterwards.
 - A session that ends halfway leaves half-done files; the next holder sees them in `git_status`.

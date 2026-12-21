@@ -58,8 +58,8 @@ under_archive() {
 
 # Which lock, one rule for every verb, so a call from a subfolder acts on the workspace's lock: WORKSPACE_LOCK_DIR
 # when set, else the nearest held lock up from the cwd, else .workspace-lock at the nearest ancestor with a .git,
-# else in the cwd. hooks/workspace-lock-guard.sh has its own copy (walk_up, script_lock_dir), since a hook is linked
-# alone into ~/.claude/hooks/: change both, test-lookup.sh runs the same folders through the two.
+# else in the cwd. hooks/workspace-lock-guard.sh has its own copy (walk_up, script_lock_dir): a shared file that went
+# missing would leave the guard letting every call through. Change both; test-lookup.sh runs the same folders through them.
 find_lock_dir() {
   _root=""; _d="$PWD"
   while [ -n "$_d" ] && [ "$_d" != "/" ]; do
@@ -434,7 +434,7 @@ cmd_release() {
     # Honest release: no lock folder at all means this is not the workspace the lock was taken in, and
     # FREE would hide a lock still held there.
     [ -d "$LOCK_DIR" ] && { echo "FREE (nothing to release)"; return 0; }
-    die "nothing to release: no lock folder at $LOCK_DIR — if you took the lock in another repo, run release from inside that one"
+    die "nothing to release: no lock folder at $LOCK_DIR — if you took the lock in another repo, run release from inside that one, and check WORKSPACE_LOCK_DIR if it is set"
   fi
   _held="$(token_holder)"
   if [ "$_held" != "$WORKSPACE_LOCK_ID" ]; then      # refuse on mismatch AND on unknown (empty)
