@@ -12,10 +12,12 @@ export type Why = 'person' | 'rules' | 'badId' | 'unreadable' | 'surface'
 export type View = { sid: string; doc: Doc; why?: Why }
 export type Fx = Record<string, { kind: 'tick' | 'glow'; at: number; step?: number; sid?: string }>
 export type Seat = { isShut: boolean; isAsked: boolean; isUp: boolean }
+// The person's press on reload in chat `sid`, until the turn it started ends: `turnId` once that turn has begun.
+export type Reload = { sid: string; at: number; turnId?: string } | null
 export type Cursor = { sid: string; uuid: string } | null
 
 declare module 'claude-code' {
   interface PluginState {
-    overview: { view: View; fx: Fx; seat: Seat; showDone: boolean; cursor: Cursor; minute: number }
+    overview: { view: View; fx: Fx; seat: Seat; showDone: boolean; cursor: Cursor; minute: number; reload: Reload }
   }
 }

@@ -22,7 +22,7 @@ test('/overview: the list, on and off, from the person only', async () => {
   f.file(P(), list([item('t1', 'Merge PR 11'), { ...item('t2', 'Running the tests'), kind: 'work' }]))
   assert.equal(await overview(f.$, { kind: 'plugin', name: 'other' }, 'off'), COMMAND.notPerson)
   assert.equal(docOf(f)?.off, undefined)
-  assert.equal(await overview(f.$, PERSON, ''), '○ Merge PR 11\nIn progress:\n• Running the tests')
+  assert.equal(await overview(f.$, PERSON, ''), '○ Merge PR 11\nProgress:\n• Running the tests')
   assert.equal(await overview(f.$, PERSON, 'maybe'), COMMAND.usage)
   f.h.panes = [{ id: 'overview' }]
   await f.$.state.set({ key: 'cursor' }, { sid: SID, uuid: 'u9' })
@@ -40,7 +40,7 @@ test('/overview prints every section that has rows, without aged ones', async ()
   const f = fake()
   f.file(P(), list([item('t1', 'Merge PR 11'), { ...item('t2', 'Waiting for CI'), kind: 'wait' }, { ...item('t3', 'Old update'), kind: 'note', at: T0 - 86_400_000 },
     { ...item('t4', 'PR 14 is open'), kind: 'note' }, item('t5', 'Read the plan', { doc: '/w/plan.md' })]))
-  assert.equal(await overview(f.$, PERSON, ''), '○ Merge PR 11\n○ Read the plan (/w/plan.md)\nWaiting on:\n• Waiting for CI\nUpdates:\n• PR 14 is open')
+  assert.equal(await overview(f.$, PERSON, ''), '○ Merge PR 11\n○ Read the plan (/w/plan.md)\nBacklog:\n• Waiting for CI\nUpdates:\n• PR 14 is open')
   f.file(P(), list([]))
   assert.equal(await overview(f.$, PERSON, ''), SCREEN.nothing)
 })

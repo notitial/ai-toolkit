@@ -6,7 +6,11 @@ A pane beside each Claude Code chat: what needs the person, what is in progress,
 
 After a turn, unless the chat's own agent kept the overview itself, one request goes to Haiku. It holds the open rows, the person's message and the messages typed during the turn (the phone under Remote Control included, in a VS Code chat), the last 12,000 characters of Claude's replies and the names of the files the chat wrote. Only secrets are masked, by Claude Code's own masking; other personal text goes as written. Nothing is sent when the chat is not in VS Code or an organization data rule applies. The per-chat files stay in `~/.claude/overview` after `/overview off` and are never deleted by the plugin.
 
+A short fixed instruction is added to the chat's system prompt wherever the overview tool is offered: keep the rows current, close a row in the turn its result is reported, and list only this chat's own work. It holds nothing of the chat.
+
 ## The pane
+
+The sections are Active (what needs the person), Progress, Backlog (what the chat waits on), Updates and Done. A row that needs the person shows how old it is. The arrow at the top right asks Claude to check the open rows against the real state, as a message from the plugin that quotes no row; the line beside it reads "Checking…" until Claude is done. A press costs one turn of the chat, and nothing goes to Haiku after it when Claude looked at its rows.
 
 Every row has one button. ✓ settles a row that needs you (a second press within about two seconds takes it back), ✕ settles any other, and the arrow in Done brings one back. Claude is told that you settled a row, not whether it was done or no longer needed. No check follows a turn in which Claude only repeated an answer that a plugin's message gave it in quotes, such as a reply to a plugin's ping.
 

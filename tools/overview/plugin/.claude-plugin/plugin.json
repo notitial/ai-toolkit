@@ -1,1 +1,1 @@
-{ "name": "overview", "version": "0.2.0", "description": "An overview of each chat: what needs you, what is in progress, what it waits on, updates and files", "types": "./types/index.d.ts" }
+{ "name": "overview", "version": "0.3.0", "description": "An overview of each chat: what needs you, what is in progress, what it waits on, updates and files", "types": "./types/index.d.ts" }
