@@ -3,7 +3,8 @@
 #   bash tools/test-all.sh                run all suites
 #   bash tools/test-all.sh --quick        skip the slow ones (workspace-lock acquire, ~1.5 min)
 #   bash tools/test-all.sh NAME [NAME…]   run only the named suites (names are the first column)
-# A suite whose tool or install is missing (zsh, node_modules) shows as skip, never as pass. Exit 1 if any suite fails,
+# A suite whose tool or install is missing (zsh, node_modules) shows as skip, never as pass; so does one that exits 77
+# after finding a missing tool itself (a version check), the same way. Exit 1 if any suite fails,
 # 2 on an unknown option or suite name (checked before anything runs).
 # Adding a suite: add one `suite` line below and the same name to the Test suites list in tools/README.md.
 
@@ -39,7 +40,9 @@ suite() {  # suite <name> <slow:0|1> <needs> <command>; needs is a command on PA
   start=$SECONDS
   (cd "$ROOT" && bash -c "$cmd") > "$LOG/$name.log" 2>&1
   rc=$?
-  if [ "$rc" -eq 0 ]; then
+  if [ "$rc" -eq 77 ]; then
+    printf '%-24s skip  (%s)\n' "$name" "$(sed -n 's/^SKIP: //p' "$LOG/$name.log" | head -n 1)"; SKIPPED=$((SKIPPED + 1))
+  elif [ "$rc" -eq 0 ]; then
     printf '%-24s pass  %4ss\n' "$name" $((SECONDS - start)); PASSED=$((PASSED + 1))
   else
     printf '%-24s FAIL  %4ss  (exit %s)\n' "$name" $((SECONDS - start)) "$rc"; FAILS="$FAILS $name"
@@ -71,6 +74,7 @@ suites() {
   suite workspace-lock-guard 0 bash                                  'bash tools/workspace-lock/test-guard.sh'
   suite workspace-lock-wait  1 bash                                  'bash tools/workspace-lock/test-acquire.sh'
   suite ait                  0 zsh                                   'bash tools/test-ait.sh'
+  suite overview             0 bash                                  'bash tools/overview/test.sh'
 }
 
 LISTING=1

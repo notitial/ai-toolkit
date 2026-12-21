@@ -3,7 +3,8 @@
 # test-install-copies.sh fails on one, and on the install status lines that report it. A required check in the main
 # ruleset, by this job name.
 # Tool Checks: every suite in tools/test-all.sh except the slow, timing-based workspace-lock-wait. Also a required
-# check in the main ruleset, by this job name.
+# check in the main ruleset, by this job name. It also fails when the overview suite is skipped for want of node or
+# the claude CLI.
 name: CI
 
 on:
@@ -44,5 +45,25 @@ jobs:
           persist-credentials: false
       - name: Install zsh
         run: sudo apt-get update -q && sudo apt-get install -y -q zsh
+      # The overview suite needs node 22.18 or later and the claude CLI, and test-all.sh shows a missing tool as a skip,
+      # so the step after the suites fails the job when that suite did not pass. The CLI's version is the one the
+      # review kit pins (Dependabot bumps it there), so there is no second pin. No secrets: `claude plugin test` and
+      # `claude plugin validate` make no model call.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22.18.0
+          package-manager-cache: false
+      - name: Install the Claude Code CLI
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+        run: |
+          version=$(node -p "require('./tools/claude-review/reviewer/package.json').dependencies['@anthropic-ai/claude-code']")
+          npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${version}"
+          claude --version
       - name: Run the test suites
-        run: bash tools/test-all.sh --quick
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+        run: |
+          bash tools/test-all.sh --quick | tee "${RUNNER_TEMP}/test-all.txt"
+          grep -Eq '^overview +pass' "${RUNNER_TEMP}/test-all.txt"

@@ -21,11 +21,13 @@ Read Step 6 before the first run if you rely on other values for any of them.
 
 **`/setup-toolkit check`:** read-only. Run only `bash tools/install-copies.sh status` (resolve the path from this skill's location: `../../../tools/install-copies.sh`), show its output, and stop. It lists the install-time settings, the github MCP guard, the `~/.zshrc` line, every unlinked or conflicting link against `main`, any hook or lock script that is not executable, and any hook `settings.json` does not run, and changes nothing.
 
+**`/setup-toolkit overview`:** runs only Step 5b, asking its question again whatever was answered before, then reports and stops. It resolves and checks the checkout path as Step 0 does, and nothing else of Step 0 to Step 7 runs.
+
 ## How the run talks to you
 
 The run asks once up front, builds every change into files it may write, and hands the person one pasted block. The person's go is that block, informed by the change list in the final message.
 
-1. **Round 1: one question dialog**, holding only the questions that apply (Step 4 and Step 5 say when). A machine that is already set up (install.conf present, `~/.claude/CLAUDE.md` present) gets none and the run is silent until the final message.
+1. **Round 1: one question dialog**, holding only the questions that apply (Step 4, Step 5 and Step 5b say when). A machine that is already set up (install.conf present, `~/.claude/CLAUDE.md` present, the overview answered) gets none and the run is silent until the final message.
 2. **No questions in between.** The steps below link, stage and report. The agent never asks a go per item, never says "on their go" for a merge or a repair, and never hands over a `!` line: a command for the person goes in the final block.
 3. **Round 2, only when one of these turns up**, all in one dialog:
    - "Limit" was chosen in round 1 with no valid owner name (a fresh machine's one way to get a second round);
@@ -124,6 +126,19 @@ A later run with install.conf present never asks this question. A github piece `
 - **It exists:** no question. Evaluate it against the checklist and put it in the report: which sections are present and well covered, which are missing or thin, whether it exceeds the checklist's line target (35 lines with the optional orchestration sections, 30 without), and any suggestion.
 
 Never overwrite or modify an existing global CLAUDE.md.
+
+## Step 5b: Chat overview (optional)
+
+The chat overview is a plugin in `tools/overview/plugin` ([ADR 0020](../../../docs/adr/0020-chat-overview-plugin.md)): a pane beside each chat in VS Code. It is not in `skills/` and not in `roster`, so nobody gets it without a yes. It is loaded by one link, `~/.claude/skills/overview` to `<checkout>/tools/overview/plugin`, so a merge plus a pull updates it.
+
+**Round-1 question,** asked once, only when nothing exists at `~/.claude/skills/overview` (test `-e` and `-L`: a broken link counts as there) and `~/.claude/overview-declined` does not exist. Text: "Install the chat overview? It adds a pane beside each chat in VS Code that lists what needs you and what Claude is working on. After each turn it sends the open rows and the recent chat, with secrets masked, to Haiku to keep the list right, which uses some of your Claude usage. `/overview off` turns it off for one chat." Options: *Install it (Recommended)* and *Don't install*.
+
+- **Install it:** make the link under Step 2's one rule (nothing there: `mkdir -p ~/.claude/skills` and `ln -s <checkout>/tools/overview/plugin ~/.claude/skills/overview`; a link to the right target: skip; anything else, a plain folder included: report a conflict and never overwrite). Verify that `<checkout>/tools/overview/plugin/.claude-plugin/plugin.json` is readable. If `~/.claude/overview-declined` exists, remove it.
+- **Don't install:** create the empty file `~/.claude/overview-declined` (`mkdir -p ~/.claude`, then `: > ~/.claude/overview-declined`). It is not `install.conf`, which the agent never writes. The question is not asked again; `/setup-toolkit overview` asks it again.
+
+**`/setup-toolkit overview`** asks the same question whatever the state, with the second option as *Don't install* and the current state in the question's note. *Install it* removes `overview-declined` and makes the link as above. *Don't install* removes `~/.claude/skills/overview` only when it is a symlink whose target is `<checkout>/tools/overview/plugin` (any other link, or a folder, is reported and left), and creates `overview-declined`.
+
+Removing never touches `~/.claude/overview`, where each chat's saved list is kept: the report says so, with the path, and says that deleting that folder is the person's. A change of the link takes effect at the next restart of Claude Code.
 
 ## Step 6: Permissions, plugins, hooks and status line
 
@@ -247,6 +262,7 @@ Status line / tool scripts: Installed / Already installed / Conflict (+ the shel
 Git MCP: Registered (in the block) / Already correct / Repaired (in the block); only `Already correct` when the config runs this checkout's server
 GitHub MCP: install.conf ok / MISSING (in the block) / STALE (<key>); github checkout, binary, server, guard hook: ok / the fix the `status` line prints
 Global CLAUDE.md: Created (starter) / Skipped / Up to date / evaluation: <sections present, missing, thin>
+Chat overview: Linked / Already linked / Conflict (a plain folder or another link at ~/.claude/skills/overview) / Declined (remembered) / Removed; saved lists stay in ~/.claude/overview
 Settings: backup <path> mode 600 / none; env keys enforced; autoCompactWindow Added / Overwritten (<old> → 533000) / Already configured, per-model overrides <list or none>; promptCacheTtl Added 1h / Already set (<value>) / Skipped (older Claude Code), overrides <NOTE list>; permissions added / removed (migration); deny and ask added, live-only ones; ask entries prompt (confirm by running one); hooks Added / Already configured / Merged; skipped hooks; Protected checkout: marker ok / MISSING; status line Added / Already configured; auto mode per list Added <n> / Already configured / DRIFT, live allow and hard_deny with or WITHOUT "$defaults", skillOverrides added; start context per key; plugins added; settings file: staged <path>, live unchanged until the copy
 DRIFT lines: every one, with its fix
 ```

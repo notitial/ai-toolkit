@@ -27,6 +27,8 @@
 #   links          every agent, hook, rule, global skill and tool script with no link under ~/.claude, or a wrong one;
 #                  a hook, the lock script or the claude wrapper that is not executable, since those run by their path; a hook no entry
 #                  in ~/.claude/settings.json runs (presence only: /setup-toolkit compares events and matchers).
+#   overview       the optional chat overview: reported only when ~/.claude/skills/overview is a link that does not
+#                  point to tools/overview/plugin in this checkout. No link, or a plain folder, says nothing.
 # Tests: bash tools/test-install-copies.sh. The ICOPIES_* overrides are honoured only when ICOPIES_TESTING=1.
 
 set -u
@@ -417,6 +419,14 @@ EOF
   note "links     $LINK_OK linked, $LINK_NEW unlinked, $LINK_CONFLICT conflicting"
 }
 
+# The chat overview is optional (/setup-toolkit Step 5b), so no link and a plain folder are not reported: only a link
+# that points somewhere else than this checkout's plugin, which would load another copy of it.
+status_overview() {
+  local l="$CLAUDE_DIR/skills/overview"
+  [ -L "$l" ] || return 0
+  [ "$l" -ef "$ROOT/tools/overview/plugin" ] || line CONFLICT "skills/overview (a link, not to tools/overview/plugin)" "remove the link, then /setup-toolkit overview"
+}
+
 cmd_status() {
   status_ref
   status_install_conf
@@ -424,6 +434,7 @@ cmd_status() {
   status_zshrc
   status_accounts
   status_links
+  status_overview
   if [ "$BAD" -eq 0 ]; then
     note "all current"
     return 0
