@@ -236,6 +236,7 @@ check ask "issue_write with @claude in the title" "$(acall issue_write '{"method
 check deny "issue_write in a repo of another owner" "$(call issue_write '{"owner":"github","repo":"github-mcp-server","method":"create","title":"t"}')"
 check deny "issue_write with no owner" "$(call issue_write '{"repo":"toolkit-repo","method":"create","title":"t"}')"
 check deny "issue_write with an unknown key" "$(acall issue_write '{"method":"create","title":"t","lock":true}')"
+check deny "issue_write with status (added in v2.4.1)" "$(acall issue_write '{"method":"create","title":"t","status":"Todo"}')"
 check deny "issue_write with an unknown method" "$(acall issue_write '{"method":"delete","issue_number":3}')"
 check deny "issue_write with no method" "$(acall issue_write '{"title":"t"}')"
 check deny "issue_write method with a trailing newline" "$(acall issue_write '{"method":"create\n","title":"t"}')"
