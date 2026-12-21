@@ -64,6 +64,8 @@ jobs:
       - name: Run the test suites
         env:
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
-        run: |
-          bash tools/test-all.sh --quick | tee "${RUNNER_TEMP}/test-all.txt"
-          grep -Eq '^overview +pass' "${RUNNER_TEMP}/test-all.txt"
+        run: bash tools/test-all.sh --quick
+      - name: Check that the overview suite was not skipped
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+        run: bash tools/test-all.sh overview | grep -E '^overview +pass'
