@@ -53,7 +53,7 @@ async function landed($: any, sid: string, doc: Doc, added: string[]): Promise<v
   for (const id of added) glow($, id, at, 0)
 }
 // A document's name as a file: link, which VS Code draws only because the plugin answers the press itself; `_` is escaped so a name never turns into emphasis.
-const docLink = (path: string): string => `[${path.split('/').at(-1)!.replace(/_/g, '\\_')}](file://${encodeURI(path)})`
+const docLink = (path: string): string => `[${path.split('/').at(-1)!.replace(/[\\_]/g, '\\$&')}](file://${encodeURI(path)})`
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
