@@ -39,8 +39,10 @@ masked, and that by Claude Code's own masking. That makes it something a person 
 - **`/setup-toolkit` asks once,** in its first round, whether to install it, and recommends yes. The question says that
   chat text goes to Haiku with secrets masked and that it uses some of the person's Claude usage. A no is remembered as
   the empty file `~/.claude/overview-declined` (not in `install.conf`, which agents never write). `/setup-toolkit
-  overview` asks again whatever was answered: yes removes the remembered no and makes the link, no removes the link
-  (only a link into this checkout) and remembers the no.
+  overview` asks again whatever was answered: yes removes the remembered no and makes the link, no remembers the no
+  and gives the person the command that removes the link (only a link into this checkout). The agent cannot remove it:
+  the protected-paths guard ([ADR 0017](0017-protected-paths-hook.md)) denies its `rm` on a link that leads into the
+  live checkout. The skill reports the overview as removed only once the link is gone.
 - **Removing it deletes only the link.** The saved lists stay in `~/.claude/overview`, and the setup report says where.
   `/cleanup-claude` removes the link as it does every link into the checkout, and now the remembered no as well.
 - **`install-copies.sh status` is silent about it** unless the link exists and points somewhere other than this
