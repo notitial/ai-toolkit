@@ -3,7 +3,7 @@
 # shared working copy. PURE lock mechanism: no git, no network (git is done by the caller via MCP).
 #
 # On-disk layout — one dot-prefixed folder (created on first acquire):
-#   $WORKSPACE_LOCK_DIR/          must be ABSOLUTE when set via env (default: $PWD/.workspace-lock)
+#   .workspace-lock/               which one: find_lock_dir below
 #     status.json                    persistent display MIRROR: {"state":"free"} | {"state":"locked",…}
 #     lock.d/                        the lock: present = held — AUTHORITATIVE for held/free
 #     lock.d/claim                   empty; its exclusive create decides who holds lock.d
@@ -44,9 +44,35 @@ set -u
 
 die()       { echo "workspace-lock: $*" >&2; exit 1; }
 
-# The lock path must never depend on where a FRESH shell happens to start (a relative path would
-# let one session hold locks at two different resolved paths and self-deadlock). Env values
-# must be absolute; the default resolves against $PWD once, here, so every path below is absolute.
+# under_archive <dir>: <dir> sits in a .archive/ with no .git between, so a lock there is old debris. A project
+# archived whole keeps its own lock: its .git stops the scan.
+under_archive() {
+  _p="$1"
+  while [ -n "$_p" ] && [ "$_p" != "/" ]; do
+    [ -e "$_p/.git" ] && return 1
+    case "$_p" in */.archive) return 0 ;; esac
+    _p="${_p%/*}"
+  done
+  return 1
+}
+
+# Which lock, one rule for every verb, so a call from a subfolder acts on the workspace's lock: WORKSPACE_LOCK_DIR
+# when set, else the nearest held lock up from the cwd, else .workspace-lock at the nearest ancestor with a .git,
+# else in the cwd. hooks/workspace-lock-guard.sh has its own copy (walk_up, script_lock_dir), since a hook is linked
+# alone into ~/.claude/hooks/: change both, test-lookup.sh runs the same folders through the two.
+find_lock_dir() {
+  _root=""; _d="$PWD"
+  while [ -n "$_d" ] && [ "$_d" != "/" ]; do
+    if [ -d "$_d/.workspace-lock/lock.d" ] && ! under_archive "$_d"; then
+      printf '%s' "$_d/.workspace-lock"; return
+    fi
+    [ -z "$_root" ] && [ -e "$_d/.git" ] && _root="$_d"
+    _d="${_d%/*}"
+  done
+  printf '%s' "${_root:-$PWD}/.workspace-lock"
+}
+
+# An env value must be absolute: a relative one would depend on where a fresh shell happens to start.
 LOCK_DIR="${WORKSPACE_LOCK_DIR:-}"
 if [ -n "$LOCK_DIR" ]; then
   case "$LOCK_DIR" in
@@ -54,7 +80,7 @@ if [ -n "$LOCK_DIR" ]; then
     *)  die "WORKSPACE_LOCK_DIR must be an absolute path (got: '$LOCK_DIR')" ;;
   esac
 else
-  LOCK_DIR="$PWD/.workspace-lock"
+  LOCK_DIR="$(find_lock_dir)"
 fi
 TOKEN_DIR="$LOCK_DIR/lock.d"
 STATUS_FILE="$LOCK_DIR/status.json"
@@ -266,30 +292,9 @@ cleanup_partial() {
   exit 130
 }
 
-# The acquire-side mirror of the guard's under_archive: returns 0 when the lock dir sits
-# under a .archive component with NO .git marker (dir, or the gitdir: FILE of a worktree/
-# submodule) between the .archive component and the lock dir. A nested project legitimately
-# archived under .archive/ keeps its own canonical lock — its .git stops the scan; only the
-# bare-debris shape is refused. The .git check skips the lock dir itself (a .git inside the lock
-# folder is not a workspace marker).
-archive_debris_lock_dir() {
-  _p="$LOCK_DIR"
-  while [ -n "$_p" ] && [ "$_p" != "/" ] && [ "$_p" != "." ]; do
-    case "$_p" in
-      */.archive) return 0 ;;
-    esac
-    [ "$_p" != "$LOCK_DIR" ] && [ -e "$_p/.git" ] && return 1
-    _p="$(dirname "$_p")"
-  done
-  return 1
-}
-
 cmd_acquire() {
-  # A lock dir nested under a .archive/ component hijacks the guard's walk-up resolution
-  # and breaks its .archive exemption. Refuse to acquire a bare-debris one (no .git marker
-  # between — the guard would skip it); release/status still operate on an existing bad dir so
-  # cleanup stays possible. Canonical location: <workspace-root>/.workspace-lock.
-  if archive_debris_lock_dir; then
+  # The guard skips a lock in a bare .archive/ folder, so one taken there would guard nothing.
+  if under_archive "$(dirname "$LOCK_DIR")"; then
     die "refusing to acquire: lock dir is nested under a .archive component ($LOCK_DIR); use <workspace-root>/.workspace-lock, a sibling of .archive"
   fi
   trap cleanup_partial INT TERM
@@ -399,7 +404,7 @@ cmd_acquire() {
         else _hb="$(json_get heartbeat "$STATUS_FILE" 2>/dev/null)"; [ -n "$_hb" ] || _hb=unknown; fi
         _hint=""
         if [ -z "$_hbe" ] || [ "$(now_epoch)" -gt $(( _hbe + WEDGE_GRACE )) ]; then
-          _hint="; clearable from a session with a human: \$HOME/.claude/tools/workspace-lock.sh clear --id <you> --holder ${_held} (asks the user)"
+          _hint="; clearable from a session with a human: run this once yourself, as one plain call from inside this repo: \$HOME/.claude/tools/workspace-lock.sh clear --id <you> --holder ${_held} (it opens the user's prompt; never retry a refused one)"
         fi
         say_wait "wedged:$_held" "WARN lock wedged since ${_eta_iso}, held by ${_held}, heartbeat last ${_hb}${_hint}; next check in ${_poll}s"
         if [ "$_wedge_logged" -eq 0 ]; then
@@ -426,11 +431,10 @@ cmd_release() {
   require_id
   if [ ! -d "$TOKEN_DIR" ]; then
     _cm="$(cleared_msg "$WORKSPACE_LOCK_ID")" && die "$_cm"
-    # Honest release: only report FREE when a lock folder actually lives at this resolved path.
-    # No folder here means the lock was (most likely) acquired under a different directory —
-    # printing FREE would hide a still-held lock elsewhere.
+    # Honest release: no lock folder at all means this is not the workspace the lock was taken in, and
+    # FREE would hide a lock still held there.
     [ -d "$LOCK_DIR" ] && { echo "FREE (nothing to release)"; return 0; }
-    die "nothing to release: no lock folder at $LOCK_DIR — if acquired under a different directory, set WORKSPACE_LOCK_DIR to that absolute path"
+    die "nothing to release: no lock folder at $LOCK_DIR — if you took the lock in another repo, run release from inside that one"
   fi
   _held="$(token_holder)"
   if [ "$_held" != "$WORKSPACE_LOCK_ID" ]; then      # refuse on mismatch AND on unknown (empty)

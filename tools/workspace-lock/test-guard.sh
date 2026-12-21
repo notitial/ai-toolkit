@@ -100,15 +100,13 @@ has_reason "holder's note: \\\"build [31mred[0m quoted xxx" "the note keeps prin
 case "$_out" in *$'\033'*|*'\u001b'*) echo "FAIL  the note drops control characters"; FAIL=$((FAIL + 1)) ;; *) PASS=$((PASS + 1)) ;; esac
 _note=$(printf '%s' "$_out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | sed -n "s/.*holder's note: \"\([^\"]*\)\".*/\1/p")
 [ "${#_note}" -le 80 ] && [ -n "$_note" ] && PASS=$((PASS + 1)) || { echo "FAIL  the note is cut to 80 characters (${#_note})"; FAIL=$((FAIL + 1)); }
-# Below the workspace root with WORKSPACE_LOCK_DIR unset, the lock script would make a second lock.
+# Below the workspace root the lock script finds the same lock (test-lookup.sh runs both), so the usual way in holds.
 W=$(mkws armed_sub solo-other); mkdir -p "$W/sub"
 run deny  "below root: mutating Bash"      "$(bashjson "$W/sub" "touch ./f.txt")"
-has_reason "WORKSPACE_LOCK_DIR is unset" "the deny says the env var is unset"
-has_reason "Do not acquire here" "the deny says not to acquire from here"
-run deny  "below root: acquire"            "$(bashjson "$W/sub" "$LS acquire --id solo-abc --eta 30m" sessS)"
-has_reason "Do not acquire here" "acquire below the root is refused"
-[ -e "$W/$LOCKNAME/sessions/sessS" ] && { echo "FAIL  a refused acquire does not register"; FAIL=$((FAIL + 1)); } || PASS=$((PASS + 1))
-run allow "at the root: acquire"           "$(bashjson "$W" "$LS acquire --id solo-abc --eta 30m" sessS)"
+has_reason "acquire --id solo-sess1" "the deny says to acquire, from a subfolder too"
+has_reason "clear --id solo-sess1 --holder solo-other once yourself" "the deny says to run clear itself, once"
+has_reason "Never retry a refused prompt" "the deny says not to retry a refused prompt"
+run allow "below root: acquire"            "$(bashjson "$W/sub" "$LS acquire --id solo-abc --eta 30m" sessS)"
 EXTRA_ENV="WORKSPACE_LOCK_DIR=$W/$LOCKNAME"
 run allow "below root with the env set: acquire" "$(bashjson "$W/sub" "$LS acquire --id solo-abc --eta 30m" sessT)"
 EXTRA_ENV=""

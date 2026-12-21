@@ -193,6 +193,7 @@ _o="$(wl "$D" clear --id c --holder h 2>&1)"; _rc=$?
 grep -qF "CLEARED h (eta" "$D/workspace-lock.log"; check "h: CLEARED logged" $?
 wait_for "$TMP/h.out" "ACQUIRED w" 5; check "h: the blocked waiter acquires" $?
 grep -qF "clearable from a session with a human" "$TMP/h.err"; check "m: WEDGED line carries the clear hint when the heartbeat is stale" $?
+grep -qF "run this once yourself" "$TMP/h.err" && grep -qF "never retry a refused one" "$TMP/h.err"; check "m: the hint says to run clear once and never retry a refusal" $?
 wait
 wl "$D" release --id w >/dev/null 2>&1
 

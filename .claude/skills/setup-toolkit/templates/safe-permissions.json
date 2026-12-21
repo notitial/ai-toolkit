@@ -297,6 +297,18 @@
           }
         ]
       }
+    ],
+    "SessionEnd": [
+      {
+        "_comment": "No matcher, on purpose: every end reason counts. A session that ends frees the workspace lock it holds under its own solo id, never a team's or another session's. Never asks or blocks. The timeout is needed: without one Claude Code stops a SessionEnd hook after 1.5 seconds.",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/workspace-lock-guard.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "statusLine": {

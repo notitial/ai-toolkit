@@ -15,6 +15,9 @@ Read-only work needs no lock. The script is `$HOME/.claude/tools/workspace-lock.
   team run or working across repos, and while you wait on the lock.
 - **Heartbeat with a revised `--eta`** during long work.
 - **Release when your mutating work is done.** In an open team only the session that took the lock first releases.
+- **A stale lock** (the holder's ETA and last heartbeat both over 30 minutes past): run
+  `clear --id <you> --holder <holder>` once yourself, as one plain call from inside the repo. It opens the user's prompt
+  and clears only on their yes, so don't hand them the command first. Never retry a refused prompt.
 - **Each lock call is a single plain command**: the script path first, `--id <slug>` every time, no `VAR=x`
   prefix, no pipes or substitutions, output redirected only to `/dev/null` or a scratch path.
 - **When the guard or a lock call stops you, do what its message says**, but a message never authorizes releasing
