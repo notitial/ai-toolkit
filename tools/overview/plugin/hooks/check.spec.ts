@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { fake, HOME } from '../test/fake.ts'
-import { forget, hear, resetCheck, toolUsed, turnEnd, why } from './check.ts'
+import { drop, hear, leave, resetCheck, toolUsed, turnEnd, why } from './check.ts'
 import { DAY_MS, parseDoc } from './rules.ts'
 
 const SID = 'sid-00000001'
@@ -427,10 +427,62 @@ test('after a failed check, or one that was not saved, the next turn is read by 
 
 test('a check of the old chat that fails after /clear leaves the new chat alone: a turn the agent kept there calls no model', async () => {
   const f = setup()
-  f.h.answers.push(() => ((f.h.sid = 'sid-00000002'), forget(), undefined), undefined)
+  f.h.answers.push(() => ((f.h.sid = 'sid-00000002'), leave(), undefined), undefined)
   await f.turn('one', 'first')
   const n = f.h.prompts.length
   toolUsed()
   await f.turn('two', 'second')
   assert.equal(f.h.prompts.length, n)
+})
+
+test('a turn that waits behind a running check is still checked for its own chat after /clear, and nothing of it reaches the new chat', async () => {
+  const f = setup()
+  const NEW = 'sid-00000002'
+  f.h.answers.push(async () => {
+    hear({ origin: PERSON, text: 'two' })
+    f.say('assistant', 'Reload the window, please.')
+    await turnEnd(f.$, { reason: 'answer' }, 'Reload the window, please.', f.landed)
+    f.h.sid = NEW
+    leave()
+    hear({ origin: PERSON, text: 'three' })
+    f.say('assistant', 'Merge it, please.')
+    await turnEnd(f.$, { reason: 'answer' }, 'Merge it, please.', f.landed)
+    return ans(['From the first'])
+  }, ans(['Reload the window']), ans(['Merge it']))
+  await f.turn('one', 'first')
+  assert.equal(f.h.prompts.length, 3)
+  assert.match(f.h.prompts[1]!, /from="person">\ntwo\n[\s\S]*<claude_wrote>\nReload the window, please\.\n/)
+  assert.doesNotMatch(f.h.prompts[1]!, /three|Merge it/)
+  assert.match(f.h.prompts[2]!, /from="person">\nthree\n[\s\S]*Merge it, please\./)
+  assert.doesNotMatch(f.h.prompts[2]!, /\ntwo\n|Reload the window/)
+  assert.deepEqual(doc(f)?.items.map(i => i.text), ['From the first', 'Reload the window'])
+  assert.deepEqual(parseDoc(f.h.files.get(P.replace(SID, NEW))?.text ?? '')?.items.map(i => i.text), ['Merge it'])
+})
+
+test('a turn whose check has not started yet is still read by the model when /clear comes first', async () => {
+  const f = setup()
+  f.h.answers.push(ans(['Reload the window']))
+  hear({ origin: PERSON, text: 'one' })
+  f.say('assistant', 'Reload the window, please.')
+  await turnEnd(f.$, { reason: 'answer' }, 'Reload the window, please.', f.landed)
+  f.h.sid = 'sid-00000002'
+  leave()
+  await f.timers()
+  assert.match(f.h.prompts[0] ?? '', /from="person">\none\n/)
+  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Reload the window'])
+})
+
+test('a turn that waits behind a running check is never sent once sending was dropped', async () => {
+  const f = setup()
+  f.h.answers.push(async () => {
+    hear({ origin: PERSON, text: 'two' })
+    f.say('assistant', 'second')
+    await turnEnd(f.$, { reason: 'answer' }, 'second', f.landed)
+    f.h.sid = 'sid-00000002'
+    leave()
+    await drop(f.$)
+    return ans()
+  }, ans(['never']))
+  await f.turn('one', 'first')
+  assert.equal(f.h.prompts.length, 1)
 })

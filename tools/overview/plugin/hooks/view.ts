@@ -3,7 +3,7 @@
 import type { Fx } from '../types/index.d.ts'
 import type { Doc, Edit, Item } from './rules.ts'
 import { agentEdit, carry, empty, isDoc, isFresh, markTold, owed, tick, whoFrom } from './rules.ts'
-import { docsWritten, drop, forget, hear, idle, toolUsed, why } from './check.ts'
+import { docsWritten, drop, hear, idle, leave, toolUsed, why } from './check.ts'
 import { getFx, getView, isFile, isSid, patchFx, patchSeat, readDoc, setView, overviewDir, update } from './store.ts'
 import { clicked, COMMAND, SCREEN, TOOL, WHY } from './texts.ts'
 
@@ -26,7 +26,7 @@ async function fileOf($: any, sid: string | undefined): Promise<string | undefin
 
 // session.end: what was heard belongs to the chat that ended; after a /clear the next sync brings its open rows along.
 export function ended(reason: string): void {
-  forget()
+  leave()
   mem.cleared = reason === 'clear' ? mem.sid : undefined
 }
 

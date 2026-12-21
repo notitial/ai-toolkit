@@ -13,19 +13,31 @@ const NONE: Answer = { add: [], done: [] }
 export type Landed = (sid: string, doc: Doc, added: string[]) => Promise<unknown>
 type Heard = { from: From; text: string }
 type Rows = { said: string; uuid?: string }
+// What one check works on: a turn's chat, its final answer, whether it ended in an error or a refusal, whether the agent kept the overview, the messages, and `drops` by then.
+type Turn = { sid: string; final: string; isFailed: boolean; isKept: boolean; msgs: Heard[]; drops: number }
 
 // Module memory, lost at a plugin reload: messages heard since the last turn's end, those the wanted check will use, whether a check runs and whether another is
 // wanted, the last turn (its final answer, its chat, whether it ended in an error or a refusal), whether the agent kept the overview with its tool in this
-// turn (`used`), whether a turn that no check has read yet ended without that (`loose`), and how often all this was dropped.
-const mem = { heard: [] as Heard[], pending: [] as Heard[], running: undefined as Promise<void> | undefined, again: false, final: '', sid: '', failed: false, used: false, loose: false, drops: 0 }
-export const resetCheck = (): void => void Object.assign(mem, { heard: [], pending: [], running: undefined, again: false, final: '', sid: '', failed: false, used: false, loose: false })
+// turn (`used`), whether a turn that no check has read yet ended without that (`loose`), the turns of ended chats that still wait for their check (`left`), and
+// how often all this was dropped.
+const mem = { heard: [] as Heard[], pending: [] as Heard[], running: undefined as Promise<void> | undefined, again: false, final: '', sid: '', failed: false, used: false, loose: false, left: [] as Turn[], drops: 0 }
+export const resetCheck = (): void => void Object.assign(mem, { heard: [], pending: [], running: undefined, again: false, final: '', sid: '', failed: false, used: false, loose: false, left: [] })
 export const idle = (): Promise<void> => mem.running ?? Promise.resolve()
-// At a /clear or a resume: what was heard belongs to the chat that ended. A check already running still lands in its own chat.
-export const forget = (): void => void Object.assign(mem, { heard: [], pending: [], again: false, used: false, loose: false })
+// The turn the next check reads, taken out of the memory, so nothing that ends or starts later changes it.
+function take(): Turn {
+  const t = { sid: mem.sid, final: mem.final, isFailed: mem.failed, isKept: !mem.loose, msgs: mem.pending, drops: mem.drops }
+  Object.assign(mem, { pending: [], loose: false, again: false })
+  return t
+}
+// At a /clear or a resume: what was heard belongs to the chat that ended. A check already running still lands in its own chat, and so does one that waits behind it.
+export function leave(): void {
+  if (mem.again) mem.left.push(take())
+  Object.assign(mem, { heard: [], pending: [], used: false, loose: false })
+}
 // The chat may not send, found at a message, at a turn's end, by a check or by /overview off: what was heard and the cursor go, and a check that still waits for
 // the model neither brings them back nor asks again, so nothing of that time is ever sent.
 export async function drop($: any): Promise<void> {
-  forget()
+  Object.assign(mem, { heard: [], pending: [], again: false, used: false, loose: false, left: [] })
   mem.drops++
   await setCursor($, null)
 }
@@ -63,15 +75,13 @@ export async function turnEnd($: any, e: { reason: string; agentId?: string }, f
   mem.failed = e.reason !== 'answer'
   mem.sid = await $.session.id()
   if (mem.running !== undefined) return void (mem.again = true)
+  let turn: Turn | undefined = take()
   // Started from a timer, so the turn's end is never held up.
   mem.running = new Promise<void>(done => {
     const end = () => ((mem.running = undefined), done())
     Promise.resolve(
       $.clock.after(1, async () => {
-        do {
-          mem.again = false
-          await checkOnce($, landed).catch(() => undefined)
-        } while (mem.again)
+        for (; turn !== undefined; turn = mem.left.shift() ?? (mem.again ? take() : undefined)) await checkOnce($, turn, landed).catch(() => undefined)
         end()
       }),
     ).catch(end)
@@ -94,7 +104,7 @@ async function docsNamed($: any, said: string): Promise<Map<string, string>> {
 }
 
 // The rows after the cursor; a deny is asked once more after half a second. With no cursor or a second deny: the turn's final answer alone, and the newest row as the new cursor.
-async function rowsAfter($: any, after: string | undefined): Promise<Rows> {
+async function rowsAfter($: any, after: string | undefined, final: string): Promise<Rows> {
   for (let i = 0; after !== undefined && i < 2; i++) {
     if (i > 0) await $.clock.sleep(500)
     const rows = await $.session.messages({ after })
@@ -103,7 +113,7 @@ async function rowsAfter($: any, after: string | undefined): Promise<Rows> {
     return { said, uuid: rows.at(-1)?.uuid ?? after }
   }
   const last = await $.session.messages({ last: 1 })
-  return { said: mem.final, uuid: 'deny' in last ? undefined : last[0]?.uuid }
+  return { said: final, uuid: 'deny' in last ? undefined : last[0]?.uuid }
 }
 
 // Haiku, 30 seconds at most, one retry unless sending was dropped meanwhile; undefined when no answer of the right shape came. Each call's tokens go into `cost`.
@@ -124,12 +134,11 @@ async function ask($: any, text: string, cost: Spend, drops: number): Promise<An
 // handover's /clear right after the turn), it reads nothing of the new chat: only the turn's final answer. On a failure the cursor
 // stays, the messages wait for the next check and the model reads that turn. When the agent kept the overview in every turn read, or there is no
 // text, the model is not called, but the rows are read and the time is stamped.
-async function checkOnce($: any, landed: Landed): Promise<void> {
-  const [sid, msgs, isFailed, isKept, drops] = [mem.sid, mem.pending, mem.failed, !mem.loose, mem.drops]
+async function checkOnce($: any, { sid, final, isFailed, isKept, msgs, drops }: Turn, landed: Landed): Promise<void> {
+  if (mem.drops !== drops) return
   // Its chat is still the one shown, and was able to send all the while.
   const isMine = async (): Promise<boolean> => (await $.session.id()) === sid && mem.drops === drops
   const unread = async (): Promise<unknown> => (await isMine()) && Object.assign(mem, { loose: true, pending: [...msgs, ...mem.pending].slice(-HEARD_MAX) })
-  Object.assign(mem, { pending: [], loose: false })
   const dir = await overviewDir($)
   if (!isSid(sid) || dir === undefined) return
   const p = `${dir}/${sid}.json`
@@ -143,7 +152,7 @@ async function checkOnce($: any, landed: Landed): Promise<void> {
   let ans: Answer | undefined
   let rows: Rows = { said: '' }
   if (!isFailed) {
-    rows = isHere ? await rowsAfter($, cur?.sid === sid ? cur.uuid : undefined) : { said: mem.final }
+    rows = isHere ? await rowsAfter($, cur?.sid === sid ? cur.uuid : undefined, final) : { said: final }
     const person = msgs.filter(m => m.from === 'person')
     if (isKept) [ans, cost.skips] = [NONE, 1]
     else if (rows.said.trim() === '' && person.length === 0) ans = NONE
