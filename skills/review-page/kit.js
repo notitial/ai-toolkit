@@ -135,7 +135,7 @@
       try {
         const r = JSON.parse(localStorage.getItem(KEY) || 'null');
         if (!r || typeof r !== 'object') return s;
-        s.picks = {};
+        if (r.picks) s.picks = {};
         for (const id in r.picks || {}) if (okPick(id, r.picks[id])) s.picks[id] = r.picks[id];
         for (const k in r.notes || {}) if (typeof r.notes[k] === 'string') s.notes[k] = r.notes[k];
         if (typeof r.general === 'string') s.general = r.general;
