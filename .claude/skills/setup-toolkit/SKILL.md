@@ -131,12 +131,18 @@ Never overwrite or modify an existing global CLAUDE.md.
 
 The chat overview is a plugin in `tools/overview/plugin` ([ADR 0020](../../../docs/adr/0020-chat-overview-plugin.md)): a pane beside each chat in VS Code. It is not in `skills/` and not in `roster`, so nobody gets it without a yes. It is loaded by one link, `~/.claude/skills/overview` to `<checkout>/tools/overview/plugin`, so a merge plus a pull updates it.
 
-**Round-1 question,** asked once, only when nothing exists at `~/.claude/skills/overview` (test `-e` and `-L`: a broken link counts as there) and `~/.claude/overview-declined` does not exist. Text: "Install the chat overview? It adds a pane beside each chat in VS Code that lists what needs you and what Claude is working on. After each turn it sends the open rows and the recent chat, to Haiku to keep the list right, which uses some of your Claude usage. Only secrets are masked: other personal text goes as written. Each chat's list stays in `~/.claude/overview` until you delete it. `/overview off` turns it off for one chat." Options: *Install it (Recommended)* and *Don't install*.
+**Round-1 question,** asked once, only when nothing exists at `~/.claude/skills/overview` (test `-e` and `-L`: a broken link counts as there) and `~/.claude/overview-declined` does not exist. Text: "Install the chat overview? It adds a pane beside each chat in VS Code that lists what needs you and what Claude is working on. After each turn it sends the open rows and the recent chat to Haiku to keep the list right, which uses some of your Claude usage. Only secrets are masked: other personal text goes as written. Each chat's list stays in `~/.claude/overview` until you delete it. `/overview off` turns it off for one chat." Options: *Install it (Recommended)* and *Don't install*.
 
 - **Install it:** make the link under Step 2's one rule (nothing there: `mkdir -p ~/.claude/skills` and `ln -s <checkout>/tools/overview/plugin ~/.claude/skills/overview`; a link to the right target: skip; anything else, a plain folder included: report a conflict and never overwrite). Verify that `<checkout>/tools/overview/plugin/.claude-plugin/plugin.json` is readable. If `~/.claude/overview-declined` exists, remove it.
 - **Don't install:** create the empty file `~/.claude/overview-declined` (`mkdir -p ~/.claude`, then `: > ~/.claude/overview-declined`). It is not `install.conf`, which the agent never writes. The question is not asked again; `/setup-toolkit overview` asks it again.
 
-**`/setup-toolkit overview`** asks the same question whatever the state, with the second option as *Don't install* and the current state in the question's note. *Install it* removes `overview-declined` and makes the link as above. *Don't install* removes `~/.claude/skills/overview` only when it is a symlink whose target is `<checkout>/tools/overview/plugin` (any other link, or a folder, is reported and left), and creates `overview-declined`.
+**`/setup-toolkit overview`** asks the same question whatever the state, with the second option as *Don't install* and the current state in the question's note. *Install it* removes `overview-declined` and makes the link as above. *Don't install* creates `overview-declined`. When `~/.claude/skills/overview` is a symlink whose target is `<checkout>/tools/overview/plugin`, the person removes it: `hooks/protected-paths-guard.sh` denies the agent's `rm`, since the link leads into the protected checkout. Do not try it another way. Give the person this block, and say that the overview stays on, and keeps sending chat text to Haiku, until they run it and restart Claude Code:
+
+```bash
+rm ~/.claude/skills/overview
+```
+
+Report *Still linked* until `test -L ~/.claude/skills/overview` fails, and *Removed* only then. Any other link, or a folder, is reported and left.
 
 Removing never touches `~/.claude/overview`, where each chat's saved list is kept: the report says so, with the path, and says that deleting that folder is the person's. A change of the link takes effect at the next restart of Claude Code.
 
@@ -262,7 +268,7 @@ Status line / tool scripts: Installed / Already installed / Conflict (+ the shel
 Git MCP: Registered (in the block) / Already correct / Repaired (in the block); only `Already correct` when the config runs this checkout's server
 GitHub MCP: install.conf ok / MISSING (in the block) / STALE (<key>); github checkout, binary, server, guard hook: ok / the fix the `status` line prints
 Global CLAUDE.md: Created (starter) / Skipped / Up to date / evaluation: <sections present, missing, thin>
-Chat overview: Linked / Already linked / Conflict (a plain folder or another link at ~/.claude/skills/overview) / Declined (remembered) / Removed; saved lists stay in ~/.claude/overview
+Chat overview: Linked / Already linked / Conflict (a plain folder or another link at ~/.claude/skills/overview) / Declined (remembered) / Still linked (the person runs the `rm` block) / Removed (checked); saved lists stay in ~/.claude/overview
 Settings: backup <path> mode 600 / none; env keys enforced; autoCompactWindow Added / Overwritten (<old> → 533000) / Already configured, per-model overrides <list or none>; promptCacheTtl Added 1h / Already set (<value>) / Skipped (older Claude Code), overrides <NOTE list>; permissions added / removed (migration); deny and ask added, live-only ones; ask entries prompt (confirm by running one); hooks Added / Already configured / Merged; skipped hooks; Protected checkout: marker ok / MISSING; status line Added / Already configured; auto mode per list Added <n> / Already configured / DRIFT, live allow and hard_deny with or WITHOUT "$defaults", skillOverrides added; start context per key; plugins added; settings file: staged <path>, live unchanged until the copy
 DRIFT lines: every one, with its fix
 ```

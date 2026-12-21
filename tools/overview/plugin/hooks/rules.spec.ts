@@ -46,7 +46,7 @@ test('apply closes by claude, adds with new ids and clears a failed check', () =
   assert.deepEqual(r.doc.items.find(i => i.id === 't1')?.done, { by: 'claude', at: T + 1 })
 })
 
-test('apply skips what is open already, a ticked text within the hour, and adds at most ADD_MAX', () => {
+test('apply skips what is open already, a ticked text within REPEAT_MS, and adds at most ADD_MAX', () => {
   let d = apply(empty(), ans([['you', 'Merge PR 11']]), T).doc
   assert.equal(apply(d, ans([['you', 'merge pr 11']]), T).added.length, 0)
   d = tick(d, 't1', T)
