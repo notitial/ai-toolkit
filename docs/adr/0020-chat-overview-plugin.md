@@ -47,6 +47,10 @@ masked, and that by Claude Code's own masking. That makes it something a person 
   `/cleanup-claude` removes the link as it does every link into the checkout, and now the remembered no as well.
 - **`install-copies.sh status` is silent about it** unless the link exists and points somewhere other than this
   checkout's plugin.
+- **A fixed instruction in the chat's system prompt keeps the rows current,** wherever the overview tool is offered. It
+  holds nothing of the chat, so the prompt cache holds. A reminder sent every hour was the other way: it would start a
+  turn, and so cost usage, in a chat where nothing happened. A reload button in the pane covers the moment a row looks
+  stale.
 - **The plugin's README states what is sent** and what is kept, and how to turn it off for one chat (`/overview off`).
   It sends nothing outside VS Code and nothing under an organization data rule.
 
