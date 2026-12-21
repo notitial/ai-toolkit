@@ -27,7 +27,7 @@ const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object
 const hasOnly = (o: Record<string, unknown>, keys: string[]): boolean => Object.keys(o).every(k => keys.includes(k))
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const isOpen = (i: Item): boolean => i.done === undefined
-export const isPath = (p: unknown): p is string => typeof p === 'string' && p.startsWith('/') && p.split('/').slice(1).every(s => /^[\p{L}\p{M}\p{N}._ -]+$/u.test(s) && s !== '.' && s !== '..')
+export const isPath = (p: unknown): p is string => typeof p === 'string' && p.startsWith('/') && p.split('/').slice(1).every(s => /^[\p{L}\p{M}\p{N}._ '+@()-]+$/u.test(s) && s !== '.' && s !== '..')
 // What a row may link to: a plain path of a Markdown or HTML file.
 export const isDoc = (p: unknown): p is string => isPath(p) && /\.(md|html)$/i.test(p)
 

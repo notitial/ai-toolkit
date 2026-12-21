@@ -424,6 +424,7 @@ EOF
 status_overview() {
   local l="$CLAUDE_DIR/skills/overview"
   [ -L "$l" ] || return 0
+  if [ ! -e "$l" ]; then line CONFLICT "skills/overview (a link that leads nowhere)" "remove the link, then /setup-toolkit overview"; return 0; fi
   [ "$l" -ef "$ROOT/tools/overview/plugin" ] || line CONFLICT "skills/overview (a link, not to tools/overview/plugin)" "remove the link, then /setup-toolkit overview"
 }
 

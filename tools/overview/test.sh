@@ -22,5 +22,8 @@ step() { echo "== $1"; shift; "$@" || { echo "FAIL: $*" >&2; rc=1; }; }
 
 step "node specs" node --test "$PLUGIN"/hooks/*.spec.ts
 step "claude plugin validate" claude plugin validate "$PLUGIN"
+# Validate typechecks every .ts file here, the specs and the fake host included, but only warns. It has no types for node, so node's own names are left out.
+types() { ! claude plugin validate "$PLUGIN" 2>&1 | grep 'error TS' | grep -v "error TS2591: \|Cannot find name 'setImmediate'"; }
+step "types" types
 step "claude plugin test" claude plugin test "$PLUGIN"
 exit "$rc"

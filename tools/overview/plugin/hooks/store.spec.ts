@@ -45,6 +45,14 @@ test('a read: too long, a wrong shape or a failed read is not a list', async () 
   assert.deepEqual(await readDoc($, P), { version: h.version })
 })
 
+test('a file the plugin may not look at is no empty list, and nothing is written there', async () => {
+  const { $, h } = fake()
+  h.refused.add(P)
+  assert.deepEqual(await readDoc($, P), { version: undefined })
+  assert.equal(await update($, P, adding('Merge PR 11')), 'unreadable')
+  assert.deepEqual(h.writes, [])
+})
+
 test('a change is written; no change writes nothing, so a chat with an empty list has no file', async () => {
   const { $, h } = fake()
   assert.deepEqual(await update($, P, d => d), { doc: empty(), isSaved: true })
@@ -98,13 +106,14 @@ test('many writers at once: every one that says it saved is on disk, and ids sta
     assert.ok(r !== 'unreadable')
     assert.equal(on.includes(t), r !== 'unreadable' && r.isSaved, t)
   })
-  assert.ok(on.length >= 3)
+  // Three tries each, and one writer lands per round.
+  assert.equal(on.length, 3)
   assert.ok(parseDoc(h.files.get(P)!.text) !== undefined)
 })
 
 test('a plain path: absolute, plain names, no dot folders; a file only when one is there', async () => {
-  for (const ok of ['/w/plan.md', '/Users/Ünïcode Tëst/a b/c-d_e.html']) assert.ok(isPath(ok), ok)
-  for (const bad of ['w/plan.md', '/w/../etc', '/w/./a', '/w/[x](y)', '/w/a~', "/w/it's", '/w/a+b', '/w/@x', 5, undefined]) assert.equal(isPath(bad), false, String(bad))
+  for (const ok of ['/w/plan.md', '/Users/Ünïcode Tëst/a b/c-d_e.html', "/w/it's/a+b (v2) @x.md"]) assert.ok(isPath(ok), ok)
+  for (const bad of ['w/plan.md', '/w/../etc', '/w/./a', '/w/[x](y)', '/w/a~', '/w/a`b', '/w/a*b', '/w/a\nb', 5, undefined]) assert.equal(isPath(bad), false, String(bad))
   const { $, h, file } = fake()
   file('/w/plan.md', 'x')
   file('/w/link.md', 'x')

@@ -3,7 +3,8 @@ export const HOME = '/Users/x'
 export const T0 = 1_800_000_000_000
 
 const yieldNow = () => new Promise<void>(r => setImmediate(r))
-const enoent = (p: string) => new Error(`stat ${p} failed: ENOENT`)
+// Worded unlike the engine's own error, so no code may tell a missing file by the text.
+const gone = (p: string) => new Error(`nothing at ${p}`)
 
 export function fake(o: { env?: Record<string, string> } = {}) {
   const h = {
@@ -15,6 +16,8 @@ export function fake(o: { env?: Record<string, string> } = {}) {
     unreadable: new Set<string>(),
     unwritable: new Set<string>(),
     noVersion: new Set<string>(),
+    // Paths a rule keeps the plugin from looking at.
+    refused: new Set<string>(),
     writes: [] as string[],
     state: new Map<string, { value: unknown; version: number; lasts?: string }>(),
     version: 0,
@@ -25,7 +28,7 @@ export function fake(o: { env?: Record<string, string> } = {}) {
     // How many of the next `after` reads are denied.
     denies: 0,
     // The model's next answers: a text, a function that answers one, or nothing (not answered).
-    answers: [] as (string | (() => string | Promise<string>) | undefined)[],
+    answers: [] as (string | (() => string | undefined | Promise<string | undefined>) | undefined)[],
     prompts: [] as string[],
     // What the plugin submitted into the chat, as it passed it.
     submitted: [] as object[],
@@ -35,13 +38,18 @@ export function fake(o: { env?: Record<string, string> } = {}) {
     runs: [] as string[][],
     exit: 0 as number | undefined,
     toasts: [] as string[],
-    timers: [] as (() => Promise<unknown>)[],
+    timers: [] as { at: number; f: () => Promise<unknown> }[],
     panes: [] as { id: string }[],
   }
   const file = (p: string, text: string) => h.files.set(p, { text, version: ++h.version })
-  // Runs every timer due, those the timers start included.
+  // Runs every timer, the earliest first and those the timers start included, and moves the clock to each.
   const timers = async () => {
-    while (h.timers.length > 0) await h.timers.shift()!()
+    while (h.timers.length > 0) {
+      const t = h.timers.reduce((a, b) => (b.at < a.at ? b : a))
+      h.timers.splice(h.timers.indexOf(t), 1)
+      h.now = Math.max(h.now, t.at)
+      await t.f()
+    }
   }
   const say = (role: 'user' | 'assistant', text: string, toolUses?: unknown[]) => h.rows.push({ role, text, uuid: `u${h.rows.length + 1}`, ...(toolUses === undefined ? {} : { toolUses }) })
   const $ = {
@@ -52,7 +60,7 @@ export function fake(o: { env?: Record<string, string> } = {}) {
         h.now += ms
         await yieldNow()
       },
-      after: (_ms: number, f: () => Promise<unknown>) => void h.timers.push(f),
+      after: (ms: number, f: () => Promise<unknown>) => void h.timers.push({ at: h.now + ms, f }),
     },
     session: {
       id: async () => h.sid,
@@ -99,8 +107,12 @@ export function fake(o: { env?: Record<string, string> } = {}) {
       stat: async (p: string) => {
         await yieldNow()
         const f = h.files.get(p)
-        if (f === undefined) throw enoent(p)
+        if (f === undefined) throw gone(p)
         return { kind: 'file', size: Buffer.byteLength(f.text), mtimeMs: h.now, isLink: h.links.has(p), ...(h.noVersion.has(p) ? {} : { version: f.version }) }
+      },
+      exists: async (p: string) => {
+        if (h.refused.has(p)) throw new Error(`exists ${p} refused`)
+        return h.files.has(p)
       },
       read: async (p: string, opt: { length?: number } = {}) => {
         await yieldNow()
@@ -121,7 +133,7 @@ export function fake(o: { env?: Record<string, string> } = {}) {
       list: async (dir: string) => {
         await yieldNow()
         const names = [...h.files.keys()].filter(f => f.startsWith(`${dir}/`) && !f.slice(dir.length + 1).includes('/'))
-        if (names.length === 0) throw enoent(dir)
+        if (names.length === 0) throw gone(dir)
         return names.map(f => ({ name: f.slice(dir.length + 1), kind: 'file', size: 0, mtimeMs: 0, isLink: false }))
       },
     },

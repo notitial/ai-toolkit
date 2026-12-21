@@ -463,6 +463,10 @@ ln -s "$C/elsewhere" "$H/.claude/skills/overview"
 ic status
 expect_rc "a link elsewhere needs attention" 1
 expect_re "a link elsewhere is a CONFLICT" "$OUT" '^CONFLICT +skills/overview \(a link, not to tools/overview/plugin\)  -> remove the link, then /setup-toolkit overview$'
+rm "$H/.claude/skills/overview"
+ln -s "$C/gone/tools/overview/plugin" "$H/.claude/skills/overview"
+ic status
+expect_re "a dangling link is named as one" "$OUT" '^CONFLICT +skills/overview \(a link that leads nowhere\)  -> remove the link, then /setup-toolkit overview$'
 
 case_start "status 8: missing ref"
 new_case

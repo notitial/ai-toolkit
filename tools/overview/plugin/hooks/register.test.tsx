@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { fake } from '../test/fake.ts'
 import { empty } from './rules.ts'
 import { register } from './register.tsx'
+import { COMMAND } from './texts.ts'
 
 const SID = 'sid-00000001'
 const FILE = `/t/${SID}.json`
@@ -26,7 +27,7 @@ function world(on: any, list: unknown = LIST) {
   const clock = mock.clock(on, { now: T0 })
   mock.env(on, { HOME: '/Users/x', OVERVIEW_DIR: '/t' })
   let version = 0
-  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], asked: 0, writes: 0, minutes: 0, isDropping: false }
+  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], commands: [] as any[], asked: 0, writes: 0, minutes: 0, isDropping: false }
   const put = (p: string, text: string) => w.files.set(p, { text, version: ++version })
   if (list !== undefined) put(FILE, JSON.stringify(list))
   on('session.id', () => ({ value: w.sid }))
@@ -38,14 +39,15 @@ function world(on: any, list: unknown = LIST) {
   on('model.complete', () => (w.asked += 1, { value: { isAnswered: true, text: w.answer, usage: { input_tokens: 1, output_tokens: 1 } } }))
   on('state.set', (_$: any, e: any, next: any) => ((w.minutes += e.key === 'minute' ? 1 : 0), next(e)))
   on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
-  on('command.list', () => ({ value: [] }))
+  on('command.list', () => ({ value: w.commands }))
   on('ui.panes', () => ({ value: w.panes }))
   on('ui.open', () => ((w.opened += 1), (w.panes = [{ id: 'overview', plugin: 'overview', title: 'Overview', isShown: true, isFocused: false, isPlaced: true }]), { value: { isPlaced: true } }))
   on('ui.close', () => ((w.panes = []), { value: undefined }))
   on('fs.stat', (_$: any, e: any) => {
     const f = w.files.get(e.path)
-    return f === undefined ? { deny: `stat ${e.path} failed: ENOENT` } : { value: { kind: 'file', size: f.text.length, mtimeMs: 0, isLink: false, version: f.version } }
+    return f === undefined ? { deny: `nothing at ${e.path}` } : { value: { kind: 'file', size: f.text.length, mtimeMs: 0, isLink: false, version: f.version } }
   })
+  on('fs.exists', (_$: any, e: any) => ({ value: w.files.has(e.path) }))
   on('fs.read', (_$: any, e: any) => (w.files.has(e.path) ? { value: w.files.get(e.path)!.text } : { deny: 'ENOENT' }))
   on('fs.write', (_$: any, e: any) => {
     const at = w.files.get(e.path)?.version ?? 0
@@ -243,7 +245,7 @@ test('a terminal draws the pane too', async ($, on) => {
 test('the sections: one per kind with rows, how long ago only on a row that needs the person, a document as a link on its row, the time of the last check', async ($, on) => {
   const at = T0 - 3_600_000
   const { clock, w, put } = world(on, { v: 2, about: '', checked: T0, n: 8, items: [
-    { id: 't1', kind: 'you', text: 'Pick a look for the export page', doc: '/Users/x/my_proj/.archive/T/my_look page.html', at },
+    { id: 't1', kind: 'you', text: 'Pick a look for the export page', doc: "/Users/x/my_proj/it's (v2)/my_look a+b @x (1).html", at },
     { id: 't2', kind: 'wait', text: 'Waiting for CI on PR 14', at },
     { id: 't3', kind: 'note', text: 'PR 14 is open and its checks pass', at },
     { id: 't4', kind: 'note', text: 'An update from yesterday', at: T0 - 86_400_000 },
@@ -261,11 +263,11 @@ test('the sections: one per kind with rows, how long ago only on a row that need
   expect(await ui.find({ type: 'Text', text: /^Progress/ })).toBe(undefined)
   expect((await ui.findAll({ type: 'Text', text: '1 h' })).length).toBe(2)
   expect(await ui.find({ type: 'Text', text: 'An update from yesterday' })).toBe(undefined)
-  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('[my\\_look page.html](file:///Users/x/my_proj/.archive/T/my_look%20page.html)')
+  expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe("[my\\_look a+b \\@x (1).html](file:///Users/x/my_proj/it's%20%28v2%29/my_look%20a+b%20@x%20%281%29.html)")
   expect(await ui.find({ type: 'Markdown', key: 'open:t5' })).toBe(undefined)
-  put('/Users/x/my_proj/.archive/T/my_look page.html', 'x')
+  put("/Users/x/my_proj/it's (v2)/my_look a+b @x (1).html", 'x')
   await ui.press({ key: 'open:t1', link: { href: 'file:///elsewhere.md' } })
-  expect(w.ran).toEqual([['open', '/Users/x/my_proj/.archive/T/my_look page.html']])
+  expect(w.ran).toEqual([['/usr/bin/open', "/Users/x/my_proj/it's (v2)/my_look a+b @x (1).html"]])
   await ui.press({ key: 'btn:t3' })
   expect(await ui.find({ type: 'Text', text: 'PR 14 is open and its checks pass' })).toBe(undefined)
   await ui.press({ key: 'fold' })
@@ -288,7 +290,8 @@ test('the clicks reach the agent as one message of the plugin, 12 seconds after 
   expect(w.submitted.length).toBe(0)
   await clock.advance(1500)
   expect(w.submitted.length).toBe(1)
-  expect(w.submitted[0].text).toMatch(/settled these, [^\n]*:\n- "Reload each VS Code window"\n- "Running the test suite"\nA click is a note/)
+  expect(w.submitted[0].text).toMatch(/settled these, [^\n]*:\n- t2 \[you\]\n- t3 \[work\]\nA click is a note/)
+  expect(w.submitted[0].text).not.toMatch(/Reload each VS Code window|Running the test suite/)
   expect(w.submitted[0].origin).toEqual({ kind: 'plugin', name: 'overview' })
   expect(doc().items.slice(0, 3).map((i: any) => i.known)).toEqual([undefined, 'done', 'done'])
   await ui.unmount()
@@ -349,6 +352,19 @@ test('a window that starts before VS Code is attached still opens the list once 
   await clock.advance(1)
   expect(w.opened).toBe(1)
   await wide.unmount()
+})
+
+test('/overview that cannot be added says why: another command has the name, or adding it failed', async ($, on) => {
+  const { w } = world(on)
+  const toasts: string[] = []
+  on('ui.toast', (_$: any, e: any) => (toasts.push(e.text), { value: undefined }))
+  on('command.register', () => ({ deny: 'no' }))
+  on('session.start', () => ({ cwd: '/t' }))
+  w.commands = [{ name: 'overview', source: 'user' }]
+  await $.session.start({ source: 'startup', cwd: '/t' } as any)
+  w.commands = [{ name: 'overview', source: 'plugin' }]
+  await $.session.start({ source: 'startup', cwd: '/t' } as any)
+  expect(toasts).toEqual([COMMAND.taken, COMMAND.failed])
 })
 
 // One turn of the main loop that a prompt starts, then its end.

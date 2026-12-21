@@ -96,8 +96,7 @@ export async function clickedRow($: any, of?: string): Promise<void> {
       return markTold(d, ...ids)
     })
     if (r === 'unreadable' || !r.isSaved || o === undefined || ids[0].length + ids[1].length === 0) return
-    const texts = (items: Item[]): string[] => items.map(i => i.text)
-    const sent = await $.prompt.submit({ text: clicked(texts(o.settled), texts(o.reopened)) }).catch(() => undefined)
+    const sent = await $.prompt.submit({ text: clicked(o.settled, o.reopened) }).catch(() => undefined)
     if (sent === undefined || sent.drop !== undefined) await update($, p, d => markTold(d, ids[1], ids[0]))
   })
 }
@@ -124,15 +123,17 @@ export async function reloadEnded($: any, turnId: string): Promise<void> {
 }
 
 // A press on a row's document: an HTML file goes to the browser, a Markdown file to the running VS Code (which shows its preview when the person's settings say
-// so); the `code` command would start a second copy of the app first. Any other path, or one where no plain file stands, opens nothing.
+// so); the `code` command would start a second copy of the app first. Any other path, or one where no plain file stands, opens nothing. macOS only.
 export async function openDoc($: any, p: string): Promise<void> {
-  const r = isDoc(p) && (await isFile($, p)) ? await $.process.run(['open', ...(/\.html$/i.test(p) ? [] : ['-b', 'com.microsoft.VSCode']), p]).catch(() => undefined) : undefined
+  const r = isDoc(p) && (await isFile($, p)) ? await $.process.run(['/usr/bin/open', ...(/\.html$/i.test(p) ? [] : ['-b', 'com.microsoft.VSCode']), p]).catch(() => undefined) : undefined
   if (r?.exitCode !== 0) $.ui.toast(SCREEN.unopened)
 }
 
 const isList = (x: unknown, ok: (y: any) => boolean): boolean => x === undefined || (Array.isArray(x) && x.every(y => typeof y === 'object' && y !== null && ok(y)))
 const isStr = (x: unknown): x is string => typeof x === 'string'
 const isOptStr = (x: unknown): boolean => x === undefined || isStr(x)
+// What $.session.redact takes in one call. A longer text is refused, never cut before it is masked: a cut secret is not recognised.
+const isText = (x: unknown): boolean => isStr(x) && x.length <= 100_000
 
 // The agent's overview tool, for the chat's own agent on the shown chat's file only. Every text is masked first; a document that
 // Claude did not write in this chat, or on a row that is no "you" row, is left out and named in the answer, which lists the open rows. Only a call that
@@ -140,7 +141,7 @@ const isOptStr = (x: unknown): boolean => x === undefined || isStr(x)
 export async function useTool($: any, e: any): Promise<{ result: string } | { deny: string }> {
   if (e.agentId !== undefined) return { deny: TOOL.subagent }
   const close: unknown = e.close
-  if (!isList(e.add, a => isStr(a.kind) && isStr(a.text) && isOptStr(a.doc)) || !isList(e.update, u => isStr(u.id) && isStr(u.text) && isOptStr(u.doc)) || !(close === undefined || (Array.isArray(close) && close.every(isStr)))) return { deny: TOOL.bad }
+  if (!isList(e.add, a => isStr(a.kind) && isText(a.text) && isOptStr(a.doc)) || !isList(e.update, u => isStr(u.id) && isText(u.text) && isOptStr(u.doc)) || !(close === undefined || (Array.isArray(close) && close.every(isStr)))) return { deny: TOOL.bad }
   await sync($)
   const v = await getView($)
   const p = await fileOf($, v?.sid)
@@ -151,7 +152,7 @@ export async function useTool($: any, e: any): Promise<{ result: string } | { de
     Promise.all((xs ?? []).map(async x => {
       const isOk = x.doc === undefined || ((x.kind ?? 'you') === 'you' && docs.includes(x.doc) && (await isFile($, x.doc)))
       if (!isOk) refused.push(x.doc!)
-      return { ...x, text: await $.session.redact(x.text.slice(0, 10_000)), doc: isOk ? x.doc : undefined }
+      return { ...x, text: await $.session.redact(x.text), doc: isOk ? x.doc : undefined }
     }))
   const edit: Edit = { add: await ready(e.add), update: await ready(e.update), close: (close as string[] | undefined) ?? [] }
   const now = await $.clock.now()
@@ -164,7 +165,7 @@ export async function useTool($: any, e: any): Promise<{ result: string } | { de
   if (r === 'unreadable' || !r.isSaved) return { deny: r === 'unreadable' ? SCREEN.unreadable : SCREEN.late.unsaved }
   if (isChanged || (await getReload($))?.turnId !== undefined) toolUsed()
   await setView($, { ...v, doc: r.doc })
-  return { result: TOOL.answer(r.doc.items.filter(i => i.done === undefined && isFresh(i, now)), [...missing, ...refused]) }
+  return { result: TOOL.answer(r.doc.items.filter(i => i.done === undefined && isFresh(i, now)), missing, refused) }
 }
 
 // isShut: the person closed the overview in a wide chat. isAsked: they opened it from the line in a narrow one. isUp: it is open.
@@ -177,14 +178,15 @@ export async function hide($: any): Promise<void> {
   await patchSeat($, s => ({ ...s, isUp: false }))
 }
 
-// The overview as text: what needs the person first, then each section that has rows.
+// The overview as text: what needs the person first, then each section that has rows. VS Code may draw a command's answer as Markdown, so `](` is parted: a row's
+// text can never become a link that hides where it leads.
 function asText(d: Doc, now: number): string {
   const sections = (['work', 'wait', 'note'] as const).flatMap(k => ((rows: Item[]) => (rows.length === 0 ? [] : [`${SCREEN.heads[k]}:`, ...rows.map(i => `• ${i.text}`)]))(open(d, k, now)))
-  return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].join('\n') || SCREEN.nothing
+  return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].join('\n').replaceAll('](', '] (') || SCREEN.nothing
 }
 
-// /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; off closes the pane and drops
-// what the check remembers.
+// /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; off drops what the check
+// remembers before it is written, so a check that read the file just before sends nothing, and closes the pane.
 export async function overview($: any, origin: unknown, args: string): Promise<string> {
   if (whoFrom(origin as any) !== 'person') return COMMAND.notPerson
   await sync($)
@@ -194,8 +196,9 @@ export async function overview($: any, origin: unknown, args: string): Promise<s
   if (arg !== 'on' && arg !== 'off') return COMMAND.usage
   const p = await fileOf($, v.sid)
   if (p === undefined) return WHY.badId
+  if (arg === 'off') await drop($)
   const r = await update($, p, d => ({ ...d, off: arg === 'off' }), arg === 'on')
-  if (arg === 'off') await Promise.all([hide($), drop($)])
+  if (arg === 'off') await hide($)
   await sync($)
   return r === 'unreadable' ? SCREEN.unreadable : !r.isSaved ? COMMAND.unsaved[arg] : arg === 'on' ? COMMAND.on : COMMAND.off
 }

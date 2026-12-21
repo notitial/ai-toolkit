@@ -22,9 +22,9 @@ export async function overviewDir($: any): Promise<string | undefined> {
   return h === undefined ? undefined : `${h}/.claude/overview`
 }
 
-// What stands at a path: null when nothing does, undefined when that cannot be told.
+// What stands at a path: null when nothing does, undefined when that cannot be told ($.fs.exists rejects when it is refused, so no error text is read).
 function statOf($: any, p: string): Promise<any> {
-  return $.fs.stat(p).catch((e: any) => (/ENOENT$/.test(String(e?.message)) ? null : undefined))
+  return $.fs.stat(p).catch(() => $.fs.exists(p).then((is: boolean) => (is ? undefined : null), () => undefined))
 }
 // A plain file stands there, not a link to one.
 export async function isFile($: any, p: string): Promise<boolean> {

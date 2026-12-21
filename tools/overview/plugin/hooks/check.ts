@@ -81,11 +81,21 @@ export async function turnEnd($: any, e: { reason: string; agentId?: string }, f
     const end = () => ((mem.running = undefined), done())
     Promise.resolve(
       $.clock.after(1, async () => {
-        for (; turn !== undefined; turn = mem.left.shift() ?? (mem.again ? take() : undefined)) await checkOnce($, turn, landed).catch(() => undefined)
+        for (; turn !== undefined; turn = mem.left.shift() ?? (mem.again ? take() : undefined))
+          if (!(await checkOnce($, turn, landed).catch(() => false))) await keep($, turn).catch(() => undefined)
         end()
       }),
     ).catch(end)
   })
+}
+
+// Its chat is still the one shown, and was able to send all the while.
+async function isMine($: any, t: Turn): Promise<boolean> {
+  return (await $.session.id()) === t.sid && mem.drops === t.drops
+}
+// After a check that failed, for whatever reason: its messages wait for the next one, and the model reads that turn.
+async function keep($: any, t: Turn): Promise<void> {
+  if (await isMine($, t)) Object.assign(mem, { loose: true, pending: [...t.msgs, ...mem.pending].slice(-HEARD_MAX) })
 }
 
 // The Markdown and HTML files the main agent wrote in the shown chat with a write tool that did not fail, oldest first: the only ones a row may link to.
@@ -95,7 +105,7 @@ export async function docsWritten($: any): Promise<string[]> {
   return uses.filter(u => WRITES.includes(u.tool) && u.isError !== true).map(u => u.input?.file_path).filter(isDoc)
 }
 // The name stands in the text by itself, not as the end of another file's name.
-const isNamed = (said: string, name: string): boolean => said.split(name).slice(0, -1).some(before => !/[\p{L}\p{M}\p{N}._-]$/u.test(before))
+const isNamed = (said: string, name: string): boolean => said.split(name).slice(0, -1).some(before => !/[\p{L}\p{M}\p{N}._+-]$/u.test(before))
 // Those of them Claude's text names, by file name (the newest of a name), that are there on disk.
 async function docsNamed($: any, said: string): Promise<Map<string, string>> {
   const named = new Map((/\.(md|html)/i.test(said) ? await docsWritten($) : []).map(p => [p.split('/').at(-1)!, p] as const).filter(([name]) => isNamed(said, name)))
@@ -131,54 +141,58 @@ async function ask($: any, text: string, cost: Spend, drops: number): Promise<An
 }
 
 // One check, for the chat whose turn ended; its result lands in that chat's file whatever chat is shown by then. When another chat is shown before it reads (a
-// handover's /clear right after the turn), it reads nothing of the new chat: only the turn's final answer. On a failure the cursor
-// stays, the messages wait for the next check and the model reads that turn. When the agent kept the overview in every turn read, or there is no
+// handover's /clear right after the turn), it reads nothing of the new chat: only the turn's final answer. False, or a throw, is a
+// failure: the cursor stays and the caller keeps the messages (`keep`). When the agent kept the overview in every turn read, or there is no
 // text, the model is not called, but the rows are read and the time is stamped.
-async function checkOnce($: any, { sid, final, isFailed, isKept, msgs, drops }: Turn, landed: Landed): Promise<void> {
-  if (mem.drops !== drops) return
-  // Its chat is still the one shown, and was able to send all the while.
-  const isMine = async (): Promise<boolean> => (await $.session.id()) === sid && mem.drops === drops
-  const unread = async (): Promise<unknown> => (await isMine()) && Object.assign(mem, { loose: true, pending: [...msgs, ...mem.pending].slice(-HEARD_MAX) })
+async function checkOnce($: any, t: Turn, landed: Landed): Promise<boolean> {
+  const { sid, final, isFailed, isKept, msgs, drops } = t
+  if (mem.drops !== drops) return true
+  // The drawing of what landed is no part of the check: its failure loses nothing.
+  const show = (doc: Doc, added: string[]): Promise<unknown> => landed(sid, doc, added).catch(() => undefined)
   const dir = await overviewDir($)
-  if (!isSid(sid) || dir === undefined) return
+  if (!isSid(sid) || dir === undefined) return true
   const p = `${dir}/${sid}.json`
   const doc = (await readDoc($, p)).doc
-  if (doc === undefined) return
+  if (doc === undefined) return false
   const w = await why($, sid, doc)
   const isHere = (await $.session.id()) === sid
-  if (w !== undefined) return void (isHere && (await drop($)))
+  if (w !== undefined) {
+    if (isHere) await drop($)
+    return true
+  }
   const cur = await getCursor($)
   const cost: Spend = { checks: 0, skips: 0, in: 0, out: 0 }
   let ans: Answer | undefined
   let rows: Rows = { said: '' }
   if (!isFailed) {
-    rows = isHere ? await rowsAfter($, cur?.sid === sid ? cur.uuid : undefined, final) : { said: final }
-    const person = msgs.filter(m => m.from === 'person')
-    if (isKept) [ans, cost.skips] = [NONE, 1]
-    else if (rows.said.trim() === '' && person.length === 0) ans = NONE
-    else {
-      cost.checks = 1
-      // Masked before it is cut, so a secret is never cut in half and sent; a row is masked before it is cleaned and cut.
-      const redact = (s: string): Promise<string> => $.session.redact(s)
-      const now = await $.clock.now()
-      try {
+    try {
+      rows = isHere ? await rowsAfter($, cur?.sid === sid ? cur.uuid : undefined, final) : { said: final }
+      const person = msgs.filter(m => m.from === 'person')
+      if (isKept) [ans, cost.skips] = [NONE, 1]
+      else if (rows.said.trim() === '' && person.length === 0) ans = NONE
+      else {
+        cost.checks = 1
+        // Masked before it is cut, so a secret is never cut in half and sent; a row is masked before it is cleaned and cut. The open rows are masked again: any
+        // process can write the file they come from.
+        const redact = (s: string): Promise<string> => $.session.redact(s)
+        const now = await $.clock.now()
         const start = msgs[0] ?? { from: 'other' as From, text: '' }
         const also = await Promise.all((start.from === 'person' ? person.slice(1) : person).map(async m => (await redact(m.text)).slice(0, 1500)))
         const said = (await redact(rows.said.slice(-50_000))).slice(-12_000)
-        const open = doc.items.filter(i => i.done === undefined && isFresh(i, now))
+        const open = await Promise.all(doc.items.filter(i => i.done === undefined && isFresh(i, now)).map(async i => ({ ...i, text: await redact(i.text) })))
         const docs = isHere ? await docsNamed($, said) : new Map<string, string>()
         ans = await ask($, prompt(open, start.from, (await redact(start.text)).slice(0, 1500), said, also, [...docs.keys()]), cost, drops)
         if (ans !== undefined) ans = { done: ans.done, add: await Promise.all(ans.add.map(async a => ({ kind: a.kind, text: await redact(a.text), doc: docs.get(a.doc ?? '') }))) }
-      } catch {
-        ans = undefined
       }
+    } catch {
+      ans = undefined
     }
   }
   const now = await $.clock.now()
   if (ans === undefined) {
-    await unread()
     const r = await update($, p, d => (d.off === true ? d : spend({ ...age(d, now), late: 'check' }, cost)))
-    return void (r !== 'unreadable' && (await landed(sid, r.doc, [])))
+    if (r !== 'unreadable') await show(r.doc, [])
+    return false
   }
   let added: string[] = []
   // A /overview off typed while the model answered wins: nothing lands.
@@ -188,8 +202,9 @@ async function checkOnce($: any, { sid, final, isFailed, isKept, msgs, drops }: 
     added = x.added
     return spend(x.doc, cost)
   })
-  if (r === 'unreadable' || r.doc.off === true) return
-  if (!r.isSaved) await unread()
-  else if (rows.uuid !== undefined && (await isMine())) await setCursor($, { sid, uuid: rows.uuid })
-  await landed(sid, r.doc, added)
+  if (r === 'unreadable') return false
+  if (r.doc.off === true) return true
+  if (r.isSaved && rows.uuid !== undefined && (await isMine($, t))) await setCursor($, { sid, uuid: rows.uuid })
+  await show(r.doc, added)
+  return r.isSaved
 }

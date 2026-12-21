@@ -50,13 +50,15 @@ async function landed($: any, sid: string, doc: Doc, added: string[]): Promise<v
   await patchFx($, x => ({ ...x, ...Object.fromEntries(added.map(id => [id, { kind: 'glow', at, step: 0 }])) }))
   for (const id of added) glow($, id, at, 0)
 }
-// A document's name as a file: link, which VS Code draws only because the plugin answers the press itself; `_` is escaped so a name never turns into emphasis.
-const docLink = (path: string): string => `[${path.split('/').at(-1)!.replace(/[\\_]/g, '\\$&')}](file://${encodeURI(path)})`
+// A document's name as a file: link, which VS Code draws only because the plugin answers the press itself; `_` and `@` are escaped so a name never turns into
+// emphasis or an address, and brackets in the path are encoded so they never end the link.
+const docLink = (path: string): string => `[${path.split('/').at(-1)!.replace(/[\\_@]/g, '\\$&')}](file://${encodeURI(path).replaceAll('(', '%28').replaceAll(')', '%29')})`
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const held = ((await $.command.list().catch(() => [])) as { name: string; source: string }[]).some(c => c.name === 'overview' && c.source !== 'plugin')
-    if (held || !(await $.command.register({ name: 'overview', description: COMMAND.description }).then(() => true, () => false))) $.ui.toast(COMMAND.taken)
+    if (held) $.ui.toast(COMMAND.taken)
+    else await $.command.register({ name: 'overview', description: COMMAND.description }).catch(() => $.ui.toast(COMMAND.failed))
     await $.tool.register({ name: TOOL.name, description: TOOL.description, inputSchema: TOOL.schema, isDeferred: false }).catch(() => undefined)
     // No sync here: no surface is attached yet, so the overview would read as not drawn. The first drawing syncs.
     return next(e)
