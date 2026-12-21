@@ -3,9 +3,9 @@
 import type { Fx, Reload } from '../types/index.d.ts'
 import type { Doc, Edit, Item } from './rules.ts'
 import { agentEdit, carry, empty, isDoc, isFresh, markTold, owed, tick, whoFrom } from './rules.ts'
-import { docsWritten, drop, hear, idle, leave, toolUsed, why } from './check.ts'
+import { docsWritten, drop, hear, idle, leave, REDACT_MAX, toolUsed, why } from './check.ts'
 import { getFx, getReload, getView, isFile, isSid, patchFx, patchSeat, readDoc, setReload, setView, overviewDir, takeReload, update } from './store.ts'
-import { clicked, COMMAND, RELOAD, SCREEN, TOOL, WHY } from './texts.ts'
+import { clicked, COMMAND, data, RELOAD, SCREEN, TOOL, WHY } from './texts.ts'
 
 export const PANE = 'overview'
 // The person's clicks reach the agent as one message, this long after the last of them.
@@ -24,10 +24,11 @@ async function fileOf($: any, sid: string | undefined): Promise<string | undefin
   return d === undefined || !isSid(sid) ? undefined : `${d}/${sid}.json`
 }
 
-// session.end: what was heard belongs to the chat that ended; after a /clear the next sync brings its open rows along.
-export function ended(reason: string): void {
+// session.end: what was heard belongs to the chat that ended; after a /clear the next sync brings its on or off and its open rows along. Right after a plugin
+// reload only the kept view knows which chat that was.
+export async function ended($: any, reason: string): Promise<void> {
   leave()
-  mem.cleared = reason === 'clear' ? mem.sid : undefined
+  mem.cleared = reason === 'clear' ? (mem.sid ?? (await getView($))?.sid) : undefined
 }
 
 // This chat's overview and why it may be off, as the drawing reads it. A tick or glow older than its effect (timers end at a plugin reload) is made final.
@@ -48,12 +49,14 @@ export async function sync($: any): Promise<void> {
   await setView($, { sid, doc: doc ?? empty(), ...(w === undefined ? {} : { why: w }) })
 }
 
-// After a /clear the old chat's on or off comes to the new chat at once, before the new chat's first check; its open rows of the kinds that carry come once a
+// After a /clear the old chat's on or off comes to the new chat at once, before the new chat's first check (off when the old file cannot be read: it may have
+// said so); its open rows of the kinds that carry come once a
 // check still reading the old chat has landed.
 async function bring($: any, old: string | undefined, sid: string): Promise<void> {
   const [from, to] = [await fileOf($, old), await fileOf($, sid)]
   if (from === undefined || to === undefined) return
-  const off = (await readDoc($, from)).doc?.off
+  const was = (await readDoc($, from)).doc
+  const off = was === undefined ? true : was.off
   if (off !== undefined) await update($, to, d => ({ ...d, off }))
   await idle()
   const doc = (await readDoc($, from)).doc
@@ -132,8 +135,8 @@ export async function openDoc($: any, p: string): Promise<void> {
 const isList = (x: unknown, ok: (y: any) => boolean): boolean => x === undefined || (Array.isArray(x) && x.every(y => typeof y === 'object' && y !== null && ok(y)))
 const isStr = (x: unknown): x is string => typeof x === 'string'
 const isOptStr = (x: unknown): boolean => x === undefined || isStr(x)
-// What $.session.redact takes in one call. A longer text is refused, never cut before it is masked: a cut secret is not recognised.
-const isText = (x: unknown): boolean => isStr(x) && x.length <= 100_000
+// A longer text is refused, never cut before it is masked.
+const isText = (x: unknown): boolean => isStr(x) && x.length <= REDACT_MAX
 
 // The agent's overview tool, for the chat's own agent on the shown chat's file only. Every text is masked first; a document that
 // Claude did not write in this chat, or on a row that is no "you" row, is left out and named in the answer, which lists the open rows. Only a call that
@@ -148,9 +151,9 @@ export async function useTool($: any, e: any): Promise<{ result: string } | { de
   if (v === undefined || p === undefined || isOff(v.why)) return { deny: v?.why === 'unreadable' ? SCREEN.unreadable : TOOL.off }
   const asked = [...(e.add ?? []), ...(e.update ?? [])].some(x => x.doc !== undefined)
   const [docs, refused] = [asked ? await docsWritten($) : [], [] as string[]]
-  const ready = async <T extends { text: string; kind?: string; doc?: string }>(xs: T[] | undefined): Promise<T[]> =>
+  const ready = async <T extends { text: string; id?: string; kind?: string; doc?: string }>(xs: T[] | undefined): Promise<T[]> =>
     Promise.all((xs ?? []).map(async x => {
-      const isOk = x.doc === undefined || ((x.kind ?? 'you') === 'you' && docs.includes(x.doc) && (await isFile($, x.doc)))
+      const isOk = x.doc === undefined || ((x.kind ?? v.doc.items.find(i => i.id === x.id?.trim())?.kind) === 'you' && docs.includes(x.doc) && (await isFile($, x.doc)))
       if (!isOk) refused.push(x.doc!)
       return { ...x, text: await $.session.redact(x.text), doc: isOk ? x.doc : undefined }
     }))
@@ -178,15 +181,15 @@ export async function hide($: any): Promise<void> {
   await patchSeat($, s => ({ ...s, isUp: false }))
 }
 
-// The overview as text: what needs the person first, then each section that has rows. VS Code may draw a command's answer as Markdown, so `](` is parted: a row's
-// text can never become a link that hides where it leads.
+// The overview as text: what needs the person first, then each section that has rows. VS Code may draw a command's answer as Markdown, so `](` is parted and `<`
+// replaced: a row's text can never become a link that hides where it leads, or one to another app.
 function asText(d: Doc, now: number): string {
   const sections = (['work', 'wait', 'note'] as const).flatMap(k => ((rows: Item[]) => (rows.length === 0 ? [] : [`${SCREEN.heads[k]}:`, ...rows.map(i => `• ${i.text}`)]))(open(d, k, now)))
-  return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].join('\n').replaceAll('](', '] (') || SCREEN.nothing
+  return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].map(data).join('\n').replaceAll('](', '] (') || SCREEN.nothing
 }
 
 // /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; off drops what the check
-// remembers before it is written, so a check that read the file just before sends nothing, and closes the pane.
+// remembers before it is written and again after, so a check that read the file before it was sends nothing, and closes the pane.
 export async function overview($: any, origin: unknown, args: string): Promise<string> {
   if (whoFrom(origin as any) !== 'person') return COMMAND.notPerson
   await sync($)
@@ -196,9 +199,9 @@ export async function overview($: any, origin: unknown, args: string): Promise<s
   if (arg !== 'on' && arg !== 'off') return COMMAND.usage
   const p = await fileOf($, v.sid)
   if (p === undefined) return WHY.badId
-  if (arg === 'off') await drop($)
+  if (arg === 'off') await drop($).catch(() => undefined)
   const r = await update($, p, d => ({ ...d, off: arg === 'off' }), arg === 'on')
-  if (arg === 'off') await hide($)
+  if (arg === 'off') await Promise.all([hide($), drop($)])
   await sync($)
   return r === 'unreadable' ? SCREEN.unreadable : !r.isSaved ? COMMAND.unsaved[arg] : arg === 'on' ? COMMAND.on : COMMAND.off
 }

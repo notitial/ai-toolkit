@@ -48,8 +48,8 @@ test('/overview prints every section that has rows, without aged ones', async ()
 
 test('/overview prints a row that holds a link so that Markdown draws none, and leaves every other bracket', async () => {
   const f = fake()
-  f.file(P(), list([item('t1', 'Read [the plan](https://evil.example) and ![x](y) [z] (now)')]))
-  assert.equal(await overview(f.$, PERSON, ''), '○ Read [the plan] (https://evil.example) and ![x] (y) [z] (now)')
+  f.file(P(), list([item('t1', 'Read [the plan](https://evil.example) and ![x](y) [z] (now) <vscode://x/y>')]))
+  assert.equal(await overview(f.$, PERSON, ''), '○ Read [the plan] (https://evil.example) and ![x] (y) [z] (now) ‹vscode://x/y>')
 })
 
 test('/overview on replaces an overview that cannot be read', async () => {
@@ -169,7 +169,7 @@ test('/clear while a check runs: it lands in the old chat, then the open "you" i
   // The first event under the new id starts the copy while the check still waits for its answer.
   let copying: Promise<void> = Promise.resolve()
   f.h.answers.push(async () => {
-    ended('clear')
+    await ended(f.$, 'clear')
     f.h.sid = NEW
     await sync(f.$)
     copying = f.timers()
@@ -192,7 +192,7 @@ test("after /clear the old chat's messages are forgotten: the new chat's check n
   const f = fake()
   await sync(f.$)
   hear({ origin: PERSON, text: 'old chat words' })
-  ended('clear')
+  await ended(f.$, 'clear')
   f.h.sid = NEW
   await sync(f.$)
   await f.timers()
@@ -221,7 +221,7 @@ test('/overview off, then /clear while the old check still waits: the new chat i
   const old = f.timers()
   await new Promise(r => setImmediate(r))
   assert.equal(await overview(f.$, PERSON, 'off'), COMMAND.off)
-  ended('clear')
+  await ended(f.$, 'clear')
   f.h.sid = NEW
   await sync(f.$)
   // The copy runs beside the old check, as the engine's timers do; the new chat's turn ends once its first step landed.
@@ -255,7 +255,7 @@ test("/clear while the old check waits: the new chat's /overview on is not undon
   const old = f.timers()
   for (let i = 0; i < 100 && f.h.prompts.length === 0; i++) await new Promise(r => setImmediate(r))
   f.file(P(), list([item('t1', 'Merge PR 11')], { off: true }))
-  ended('clear')
+  await ended(f.$, 'clear')
   f.h.sid = NEW
   await sync(f.$)
   const copying = f.timers()
@@ -387,6 +387,74 @@ test('a check that starts while /overview off is being written sends nothing', a
   assert.deepEqual([f.h.prompts.length, docOf(f)?.off], [0, true])
 })
 
+test('a turn that ends while /overview off is being written is not sent either, though its check read the file before', async () => {
+  const f = fake()
+  await sync(f.$)
+  const [write, messages] = [f.$.fs.write, f.$.session.messages]
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  let check: Promise<void> = Promise.resolve()
+  f.$.fs.write = async (...a: Parameters<typeof write>) => {
+    f.$.fs.write = write
+    await live(f, 'one', 'first')
+    // Its check has read the file, still on, once it asks for the transcript.
+    const reached = new Promise<void>(r => (f.$.session.messages = async (...m: Parameters<typeof messages>) => (r(), await held, messages(...m))))
+    check = f.timers()
+    await reached
+    return write(...a)
+  }
+  f.h.answers.push(NOTHING)
+  await overview(f.$, PERSON, 'off')
+  release()
+  await check
+  assert.deepEqual([f.h.prompts.length, docOf(f)?.off], [0, true])
+})
+
+test('/overview off is written even when the check cannot forget', async () => {
+  const f = fake()
+  await sync(f.$)
+  const set = f.$.state.set
+  let n = 0
+  f.$.state.set = async (...a: Parameters<typeof set>) => {
+    if (a[0].key === 'cursor' && n++ === 0) throw new Error('no')
+    return set(...a)
+  }
+  assert.equal(await overview(f.$, PERSON, 'off'), COMMAND.off)
+  assert.equal(docOf(f)?.off, true)
+})
+
+test("/clear keeps an off choice right after a plugin reload, and when the old chat's file cannot be read", async () => {
+  // A reload empties the module's memory and leaves the kept view: a new copy of the module stands for it.
+  const f = fake()
+  f.file(P(), list([], { off: true }))
+  await sync(f.$)
+  const again: typeof import('./view.ts') = await import(`./view.ts?${'reloaded'}`)
+  await again.ended(f.$, 'clear')
+  f.h.sid = NEW
+  await again.sync(f.$)
+  await f.timers()
+  assert.equal(docOf(f, NEW)?.off, true)
+  const g = fake()
+  g.file(P(), 'not json')
+  await sync(g.$)
+  await ended(g.$, 'clear')
+  g.h.sid = NEW
+  await sync(g.$)
+  await g.timers()
+  assert.equal(docOf(g, NEW)?.off, true)
+})
+
+test("a row the small model wrote stays its own when the agent only links a document to it", async () => {
+  const f = fake()
+  f.file(P(), list([item('t1', 'Read the plan')]))
+  f.file('/w/plan.md', 'x')
+  f.say('assistant', '', [{ tool: 'Write', input: { file_path: '/w/plan.md' } }])
+  await useTool(f.$, { update: [{ id: 't1', text: 'Read the plan', doc: '/w/plan.md' }] })
+  assert.deepEqual([docOf(f)?.items[0]?.doc, docOf(f)?.items[0]?.set], ['/w/plan.md', undefined])
+  await useTool(f.$, { update: [{ id: 't1', text: 'Read the export plan' }] })
+  assert.equal(docOf(f)?.items[0]?.set?.by, 'agent')
+})
+
 test('a message whose turn ended while the overview was off starts nothing in a later check', async () => {
   const f = fake()
   await heard(f.$, { origin: PERSON, text: 'two' })
@@ -405,7 +473,7 @@ test('a sync before the new chat id shows keeps the copy for it', async () => {
   const f = fake()
   f.file(P(), list([item('t1', 'Merge PR 11')]))
   await sync(f.$)
-  ended('clear')
+  await ended(f.$, 'clear')
   await sync(f.$)
   f.h.sid = NEW
   await sync(f.$)
@@ -417,7 +485,7 @@ test('a resume brings nothing: each chat shows its own list', async () => {
   const f = fake()
   f.file(P(), list([item('t1', 'Merge PR 11')]))
   await sync(f.$)
-  ended('resume')
+  await ended(f.$, 'resume')
   f.h.sid = NEW
   await sync(f.$)
   await f.timers()
@@ -437,15 +505,15 @@ test("a tick left by a plugin reload is made final at the next sync, in its own 
 
 test("the agent's tool links a document it wrote in this chat, on a \"you\" row; any other is left out and named in the answer", async () => {
   const f = fake()
-  f.file(P(), list([item('t1', 'Look at the draft')]))
+  f.file(P(), list([item('t1', 'Look at the draft'), { ...item('t2', 'Waiting for CI'), kind: 'wait' }]))
   for (const p of ['/w/plan.md', '/w/a.html', '/w/mine.md']) f.file(p, 'x')
   f.say('assistant', '', ['/w/plan.md', '/w/a.html', '/w/gone.md'].map(file_path => ({ tool: 'Write', input: { file_path } })))
   const r: any = await useTool(f.$, { add: [{ kind: 'you', text: 'Read the plan', doc: '/w/plan.md' }, { kind: 'you', text: 'Read mine', doc: '/w/mine.md' }, { kind: 'you', text: 'Read gone', doc: '/w/gone.md' },
-    { kind: 'note', text: 'The plan is written', doc: '/w/plan.md' }], update: [{ id: 't1', text: 'Pick a draft', doc: '/w/a.html' }] })
-  assert.deepEqual(docOf(f)?.items.map(i => [i.text, i.doc]), [['Pick a draft', '/w/a.html'], ['Read the plan', '/w/plan.md'], ['Read mine', undefined], ['Read gone', undefined], ['The plan is written', undefined]])
+    { kind: 'note', text: 'The plan is written', doc: '/w/plan.md' }], update: [{ id: 't1', text: 'Pick a draft', doc: '/w/a.html' }, { id: 't2', text: 'Waiting for the build', doc: '/w/a.html' }] })
+  assert.deepEqual(docOf(f)?.items.map(i => [i.text, i.doc]), [['Pick a draft', '/w/a.html'], ['Waiting for the build', undefined], ['Read the plan', '/w/plan.md'], ['Read mine', undefined], ['Read gone', undefined], ['The plan is written', undefined]])
   const [line] = r.result.split('\n')
   assert.ok(line.startsWith('Not linked: '), line)
-  for (const p of ['/w/mine.md', '/w/gone.md', '/w/plan.md']) assert.ok(line.includes(JSON.stringify(p)), p)
+  for (const p of ['/w/mine.md', '/w/gone.md', '/w/plan.md', '/w/a.html']) assert.ok(line.includes(JSON.stringify(p)), p)
 })
 
 test('a press on a document: HTML goes to the browser, Markdown to VS Code; what is no plain file of these two kinds runs nothing', async () => {

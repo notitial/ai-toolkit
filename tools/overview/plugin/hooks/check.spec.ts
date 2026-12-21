@@ -250,6 +250,15 @@ test('a secret across the cut is masked whole before the cut, also in an item th
   assert.deepEqual(doc(f)?.items.map(i => i.text), ['Rotate [REDACTED]'])
 })
 
+test('a secret that only masking brings into the part that is sent is still masked whole', async () => {
+  const f = setup()
+  const key = (n: number) => `sk-${'S3CRET'.repeat(n)}`
+  f.h.answers.push(ans())
+  // 19,990 characters that mask down to a few, then a key across what was once cut before the mask.
+  await f.turn(`${key(3331)} ${key(5)}`, 'ok')
+  assert.doesNotMatch(f.h.prompts[0]!, /S3CRET|sk-/)
+})
+
 test('a deny is asked once more; a second one falls back to the final answer and a new cursor', async () => {
   const f = setup()
   f.h.answers.push(ans(), ans(), ans())

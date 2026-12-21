@@ -6,6 +6,8 @@ import { getCursor, getView, isFile, isSid, readDoc, setCursor, overviewDir, upd
 import { prompt, RULES, SCHEMA } from './texts.ts'
 
 const HEARD_MAX = 20
+// What $.session.redact takes in one call. A text is cut to it before it is masked and to its real length only after, so a cut secret does not go out.
+export const REDACT_MAX = 100_000
 const WRITES = ['Write', 'Edit', 'MultiEdit']
 // How many of the chat's newest messages are searched for the documents Claude wrote.
 const DOC_ROWS = 500
@@ -53,10 +55,10 @@ export async function why($: any, sid: string, doc: Doc): Promise<Why | undefine
   return !Array.isArray(rules) || rules.length > 0 ? 'rules' : undefined
 }
 
-// prompt.submit: who sent each message, and its first 20,000 characters (only the person's are ever sent: `prompt`). This plugin's own message
+// prompt.submit: who sent each message, and its first REDACT_MAX characters (only the person's are ever sent: `prompt`). This plugin's own message
 // never comes by here (the engine does not show a plugin what it submits), so its turn is checked as any other.
 export function hear(e: { origin?: { kind?: string }; text: string }): void {
-  mem.heard = [...mem.heard, { from: whoFrom(e.origin), text: e.text.slice(0, 20_000) }].slice(-HEARD_MAX)
+  mem.heard = [...mem.heard, { from: whoFrom(e.origin), text: e.text.slice(0, REDACT_MAX) }].slice(-HEARD_MAX)
 }
 
 // turn.complete of the main loop, after the engine's own and a sync: each turn of a chat that may send wants a check, which for an error or a refusal only marks
@@ -178,7 +180,7 @@ async function checkOnce($: any, t: Turn, landed: Landed): Promise<boolean> {
         const now = await $.clock.now()
         const start = msgs[0] ?? { from: 'other' as From, text: '' }
         const also = await Promise.all((start.from === 'person' ? person.slice(1) : person).map(async m => (await redact(m.text)).slice(0, 1500)))
-        const said = (await redact(rows.said.slice(-50_000))).slice(-12_000)
+        const said = (await redact(rows.said.slice(-REDACT_MAX))).slice(-12_000)
         const open = await Promise.all(doc.items.filter(i => i.done === undefined && isFresh(i, now)).map(async i => ({ ...i, text: await redact(i.text) })))
         const docs = isHere ? await docsNamed($, said) : new Map<string, string>()
         ans = await ask($, prompt(open, start.from, (await redact(start.text)).slice(0, 1500), said, also, [...docs.keys()]), cost, drops)

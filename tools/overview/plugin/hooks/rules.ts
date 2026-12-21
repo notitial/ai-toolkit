@@ -129,7 +129,7 @@ export function apply(doc: Doc, ans: Answer, now: number): { doc: Doc; added: st
 }
 
 // The agent's tool, in this order: close (an open row's id or its exact text, any case), rewrite (an open row's id and its new text), add. What it touches
-// is marked as set by the agent, and for REPEAT_MS after, the check can neither close nor add it again. The caller has checked each `doc`.
+// is marked as set by the agent, except a row whose text stays another's word for word (`clicked` quotes the agent's own only), and for REPEAT_MS after, the check can neither close nor add it again. The caller has checked each `doc`.
 export type Edit = { add?: { kind: string; text: string; doc?: string }[]; update?: { id: string; text: string; doc?: string }[]; close?: string[] }
 export function agentEdit(doc: Doc, e: Edit, now: number): { doc: Doc; missing: string[] } {
   let next = age(doc, now)
@@ -143,7 +143,7 @@ export function agentEdit(doc: Doc, e: Edit, now: number): { doc: Doc; missing: 
   for (const u of e.update ?? []) {
     const text = clean(u.text)
     if (find(u.id)?.id !== u.id.trim() || text === '') missing.push(u.id)
-    else next = { ...next, items: next.items.map(i => (i.id === u.id.trim() ? { ...i, text, ...(i.kind === 'you' && isDoc(u.doc) ? { doc: u.doc } : {}), at: i.kind === 'wait' ? i.at : now, set: { by: 'agent' as const, at: now } } : i)) }
+    else next = { ...next, items: next.items.map(i => (i.id === u.id.trim() ? { ...i, text, ...(i.kind === 'you' && isDoc(u.doc) ? { doc: u.doc } : {}), at: i.kind === 'wait' ? i.at : now, ...(text === i.text && i.set?.by !== 'agent' ? {} : { set: { by: 'agent' as const, at: now } }) } : i)) }
   }
   for (const a of (e.add ?? []).slice(0, ADD_MAX)) {
     if (!KINDS.includes(a.kind as Kind)) missing.push(a.text)

@@ -79,7 +79,7 @@ export const hhmm = (ms: number): string => ((d: Date) => `${String(d.getHours()
 export const ago = (ms: number): string => (ms < 60_000 ? 'now' : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min` : ms < 86_400_000 ? `${Math.floor(ms / 3_600_000)} h` : `${Math.floor(ms / 86_400_000)} d`)
 
 // No text can close a tag and pose as another block.
-const data = (s: string): string => s.replace(/</g, '‹')
+export const data = (s: string): string => s.replace(/</g, '‹')
 const setBy = (i: Item): string => `${i.set?.by === 'agent' ? 'set by the agent' : i.set?.by === 'you' ? 'reopened by the person' : 'added by you'} ${hhmm(i.set?.at ?? i.at)}`
 
 // The check's prompt. Only the person's own words are sent; of any other message only who it is from. The names of documents, and the rule for them, are there

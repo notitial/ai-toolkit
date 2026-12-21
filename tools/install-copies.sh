@@ -28,7 +28,7 @@
 #                  a hook, the lock script or the claude wrapper that is not executable, since those run by their path; a hook no entry
 #                  in ~/.claude/settings.json runs (presence only: /setup-toolkit compares events and matchers).
 #   overview       the optional chat overview: reported only when ~/.claude/skills/overview is a link that does not
-#                  point to tools/overview/plugin in this checkout. No link, or a plain folder, says nothing.
+#                  lead to tools/overview/plugin in this checkout, or leads nowhere. No link, or a plain folder, says nothing.
 # Tests: bash tools/test-install-copies.sh. The ICOPIES_* overrides are honoured only when ICOPIES_TESTING=1.
 
 set -u

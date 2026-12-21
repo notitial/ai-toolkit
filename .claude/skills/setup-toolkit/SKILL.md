@@ -142,7 +142,7 @@ The chat overview is a plugin in `tools/overview/plugin` ([ADR 0020](../../../do
 rm ~/.claude/skills/overview
 ```
 
-Report *Still linked* until `test -L ~/.claude/skills/overview` fails, and *Removed* only then. Any other link, or a folder, is reported and left.
+Report *Still linked* until `test -L ~/.claude/skills/overview` fails, and *Removed* only then. A link that leads nowhere is reported with the same block, since a new link needs its place. Any other link, or a folder, is reported and left.
 
 Removing never touches `~/.claude/overview`, where each chat's saved list is kept: the report says so, with the path, and says that deleting that folder is the person's. A change of the link takes effect at the next restart of Claude Code.
 

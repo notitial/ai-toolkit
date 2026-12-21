@@ -65,7 +65,7 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    ended(e.reason)
+    await ended($, e.reason).catch(() => undefined)
     return next(e)
   })
 
