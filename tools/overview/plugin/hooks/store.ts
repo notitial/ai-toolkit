@@ -1,5 +1,5 @@
 // Where a chat's overview is kept and how it is read and written; every $.state key.
-import type { Cursor, Fx, Reload, Seat, View } from '../types/index.d.ts'
+import type { Fx, Reload, Seat, View } from '../types/index.d.ts'
 import type { Doc } from './rules.ts'
 import { empty, isPath, parseDoc } from './rules.ts'
 
@@ -73,7 +73,6 @@ const VIEW = { plugin: 'overview', key: 'view' } as const
 const FX = { plugin: 'overview', key: 'fx' } as const
 const SEAT = { plugin: 'overview', key: 'seat' } as const
 const SHOW_DONE = { plugin: 'overview', key: 'showDone' } as const
-const CURSOR = { plugin: 'overview', key: 'cursor' } as const
 const MINUTE = { plugin: 'overview', key: 'minute' } as const
 const RELOAD = { plugin: 'overview', key: 'reload' } as const
 
@@ -129,11 +128,4 @@ export function setReload($: any, r: Reload): Promise<unknown> {
 export async function takeReload($: any, r: Reload, isHeld: (r: Reload) => boolean): Promise<boolean> {
   const s = await $.state.get(RELOAD)
   return !isHeld(s.value ?? null) && (await $.state.set(RELOAD, r, { ifVersion: s.version })).isSet !== false
-}
-// The last transcript row a landed check has read, kept with the conversation: back after a window reload, gone after /clear.
-export async function getCursor($: any): Promise<Cursor> {
-  return (await $.state.get(CURSOR)).value ?? null
-}
-export function setCursor($: any, c: Cursor): Promise<unknown> {
-  return $.state.set(CURSOR, c, { lasts: 'transcript' })
 }

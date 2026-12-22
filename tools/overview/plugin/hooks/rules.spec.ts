@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ABOUT, ADD_MAX, ASK, DAY_MS, DONE_KEEP, LIMIT, REPEAT_MS, TEXT_MAX, age, agentEdit, apply, carry, clean, empty, isDoc, isEcho, markTold, owed, parseAnswer, parseDoc, reopen, spend, tick, whoFrom } from './rules.ts'
+import { ABOUT, ADD_MAX, ASK, DAY_MS, DONE_KEEP, LIMIT, REPEAT_MS, TEXT_MAX, age, agentEdit, apply, carry, clean, empty, isDoc, isPerson, markTold, owed, parseAnswer, parseDoc, reopen, spend, tick } from './rules.ts'
 import type { Answer, Doc } from './rules.ts'
 
 const T = 1_800_000_000_000
@@ -39,7 +39,7 @@ test('parseAnswer takes the schema and nothing else', () => {
 
 test('apply closes by claude, adds with new ids and clears a failed check', () => {
   let d = apply(empty(), ans([['you', 'Merge PR 11'], ['work', 'Running tests']]), T).doc
-  d = { ...d, late: 'check' }
+  d = { ...d, late: 'unsaved' }
   const r = apply(d, ans([['you', 'Reload the window']], ['t1', 't9']), T + 1)
   assert.deepEqual(r.added, ['t3'])
   assert.equal(r.doc.late, undefined)
@@ -130,20 +130,8 @@ test('carry brings open "you" and "wait" rows, not progress or updates, not what
   assert.equal('off' in carry(apply(empty(), ans(), T).doc, empty(), T), false)
 })
 
-test('who a message is from, and which turns start no check', () => {
-  assert.equal(whoFrom({ kind: 'composer' }), 'person')
-  assert.equal(whoFrom({ kind: 'bridge' }), 'person')
-  assert.equal(whoFrom({ kind: 'plugin' }), 'plugin')
-  assert.equal(whoFrom({ kind: 'peer' }), 'other')
-  assert.equal(whoFrom(undefined), 'other')
-  const ping = { from: 'plugin' as const, text: 'Ping: reply with just "OK." Use no tools.' }
-  assert.ok(isEcho([ping], 'OK.\n'))
-  assert.ok(isEcho([ping, ping], 'OK.'))
-  for (const [heard, answer] of [
-    [[], 'OK.'], [[{ from: 'plugin' as const, text: 'Say "" or nothing.' }], ' '],[[ping], 'OK'], [[ping], 'OK. Merge PR 14.'], [[ping], 'Use no tools.'],
-    [[{ ...ping, from: 'person' as const }], 'OK.'], [[{ ...ping, from: 'other' as const }], 'OK.'],
-    [[{ from: 'person' as const, text: 'fix it' }, ping], 'OK.'], [[ping, { from: 'plugin' as const, text: 'PR 14 is green.' }], 'OK.'],
-  ] as const) assert.ok(!isEcho([...heard], answer), JSON.stringify([heard, answer]))
+test("only the person's own message switches the overview", () => {
+  assert.deepEqual([{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'plugin' }, { kind: 'peer' }, undefined].map(isPerson), [true, true, false, false, false])
 })
 
 test('each kind keeps its own open limit: past it the oldest closes, but a full "you" list says so', () => {
@@ -181,7 +169,7 @@ test('a document: a plain path of a .md or .html file, kept on a "you" row only,
   assert.deepEqual(carry(d, empty(), T).items.map(i => i.doc), ['/w/plan.md', undefined])
   const e = agentEdit(d, { add: [{ kind: 'you', text: 'Pick a draft', doc: '/w/a.html' }], update: [{ id: 't1', text: 'Read the new plan' }, { id: 't2', text: 'Written', doc: '/w/b.md' }, { id: 't3', text: 'Read how to run it', doc: '/w/run.md' }] }, T).doc
   assert.deepEqual(e.items.map(i => i.doc), ['/w/plan.md', undefined, '/w/run.md', '/w/a.html'])
-  assert.equal(parseAnswer({ add: [{ kind: 'you', text: 'x', doc: 'plan.md' }], done: [] })?.add[0]?.doc, 'plan.md')
+  assert.deepEqual(parseAnswer({ add: [{ kind: 'you', text: 'x', doc: '/w/plan.md' }], done: [] }), ans([['you', 'x']]))
   assert.equal(parseAnswer({ add: [{ kind: 'you', text: 'x', doc: 5 }], done: [] }), undefined)
 })
 
@@ -214,11 +202,19 @@ test('spend adds up checks, skips and tokens', () => {
   assert.deepEqual(spend(spend(empty(), { checks: 1, in: 2000, out: 500 }), { skips: 1 }).spend, { checks: 1, skips: 1, in: 2000, out: 500 })
 })
 
+test("an older version's file: its spend counted other calls and is dropped, its mark of a failed check goes, the next write keeps neither", () => {
+  const older = { v: 2, about: 'Display only. Notes written by a small model and not checked.', spend: { checks: 7, skips: 2, in: 9, out: 3 }, late: 'check', n: 0, items: [] }
+  const d = parseDoc(JSON.stringify(older))!
+  assert.deepEqual(d, { v: 2, about: ABOUT, n: 0, items: [] })
+  assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(d))).filter(k => k === 'spend' || k === 'late'), [])
+  assert.equal(parseDoc(JSON.stringify({ ...older, late: 'full' }))?.late, 'full')
+})
+
 test('a version 1 file reads as version 2; the new fields are checked', () => {
   const v1 = { v: 1, n: 1, items: [{ id: 't1', kind: 'you', text: 'Merge PR 11', at: T, done: { by: 'you', at: T }, known: 'done' }] }
   assert.deepEqual(parseDoc(JSON.stringify(v1)), { ...v1, v: 2, about: ABOUT })
-  const ok = { v: 2, about: 'x', checked: T, spend: { checks: 1, skips: 0, in: 1, out: 1 }, n: 1, items: [{ id: 't1', kind: 'you', text: 'Read the plan', doc: '/w/a.md', at: T, set: { by: 'agent', at: T } }] }
-  assert.deepEqual(parseDoc(JSON.stringify(ok)), { ...ok, about: ABOUT })
+  const ok = { v: 2, about: ABOUT, checked: T, spend: { checks: 1, skips: 0, in: 1, out: 1 }, n: 1, items: [{ id: 't1', kind: 'you', text: 'Read the plan', doc: '/w/a.md', at: T, set: { by: 'agent', at: T } }] }
+  assert.deepEqual(parseDoc(JSON.stringify(ok)), ok)
   for (const bad of [{ ...ok, checked: 'x' }, { ...ok, spend: { checks: -1, skips: 0, in: 0, out: 0 } }, { ...ok, spend: { checks: 1 } },
     { ...ok, items: [{ ...ok.items[0], set: { by: 'dismissed', at: T } }] }, { ...ok, items: [{ ...ok.items[0], set: { by: 'agent' } }] }, { ...ok, items: [{ ...ok.items[0], done: { by: 'agent', at: T, x: 1 } }] },
     { ...ok, items: [{ ...ok.items[0], doc: '/w/a.sh' }] }, { ...ok, items: [{ ...ok.items[0], doc: '/w/../a.md' }] }, { ...ok, items: [{ ...ok.items[0], kind: 'note' }] }, { ...ok, items: [{ id: 't1', kind: 'file', text: '/w/a.md', at: T }] }]) {

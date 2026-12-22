@@ -22,12 +22,12 @@ const pane = (surface: 'vscode' | 'mobile' = 'vscode') => ({ plugin: 'overview',
 const above = (isFullscreen: boolean, surface: 'vscode' | 'mobile' = 'vscode') => ({ plugin: 'overview', component: 'AbovePrompt', surface, props: {}, viewport: { columns: 120, rows: 40, isFullscreen } }) as any
 const btn = (id: string) => ({ type: 'Button', key: `btn:${id}` }) as const
 
-// The world beneath the plugin: its files with versions, this chat, the panes, and a model that answers `answer`.
+// The world beneath the plugin: its files with versions, this chat, the panes, and a fork that answers `answer`.
 function world(on: any, list: unknown = LIST) {
   const clock = mock.clock(on, { now: T0 })
   mock.env(on, { HOME: '/Users/x', OVERVIEW_DIR: '/t' })
   let version = 0
-  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], commands: [] as any[], asked: 0, writes: 0, minutes: 0, isDropping: false }
+  const w = { files: new Map<string, { text: string; version: number }>(), panes: [] as any[], answer: '{"add":[],"done":[]}', rows: [] as any[], opened: 0, isWarm: true, sid: SID, surfaces: ['vscode'], submitted: [] as any[], ran: [] as any[], commands: [] as any[], asked: 0, writes: 0, minutes: 0, isDropping: false }
   const put = (p: string, text: string) => w.files.set(p, { text, version: ++version })
   if (list !== undefined) put(FILE, JSON.stringify(list))
   on('session.id', () => ({ value: w.sid }))
@@ -35,7 +35,9 @@ function world(on: any, list: unknown = LIST) {
   on('process.run', (_$: any, e: any) => (w.ran.push(e.argv), { value: { exitCode: 0, stdout: '', stderr: '' } }))
   on('session.redact', (_$: any, e: any) => ({ value: e.text }))
   on('session.messages', () => ({ value: w.rows }))
-  on('model.complete', () => (w.asked += 1, { value: { isAnswered: true, text: w.answer, usage: { input_tokens: 1, output_tokens: 1 } } }))
+  on('session.usage', () => ({ value: { promptCache: { isWarm: w.isWarm } } }))
+  on('model.fork', () => (w.asked += 1, { value: { isAnswered: true, text: w.answer, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }))
+  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
   on('state.set', (_$: any, e: any, next: any) => ((w.minutes += e.key === 'minute' ? 1 : 0), next(e)))
   on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
   on('command.list', () => ({ value: w.commands }))
@@ -312,18 +314,36 @@ test("the agent's tool: registered in front, served for the main agent, refused 
   expect(s.deny).toBe("Only the chat's own agent keeps its overview.")
 })
 
-test("a turn's end: the check lands and the new item glows, then settles", async ($, on) => {
+test("two minutes after the person's turn the fork lands and the new item glows, then settles", async ($, on) => {
   const { clock, w, doc } = world(on)
   const ui = await mountList($, clock)
   w.answer = JSON.stringify({ add: [{ kind: 'you', text: 'Look at the new export button' }], done: [] })
-  w.rows = [{ role: 'assistant', text: 'Look at the new export button.', toolUses: [], uuid: 'u1' }]
+  await $.prompt.submit({ text: 'add the export button', origin: { kind: 'composer' } } as any)
+  await $.turn.start({ text: 'add the export button', turnId: 'x1' } as any)
   await $.turn.complete({ answer: 'Look at the new export button.', durationMs: 1, isAborted: false, turnId: 'x1', reason: 'answer' } as any)
-  await clock.advance(1)
+  await clock.advance(119_000)
+  expect(w.asked).toBe(0)
+  await clock.advance(1000)
   expect(doc().items.at(-1).text).toBe('Look at the new export button')
   expect((await ui.find({ type: 'Text', text: 'Look at the new export button' }))?.props.backgroundColor).toBe('#3cbcb866')
   await clock.advance(2000)
   expect((await ui.find({ type: 'Text', text: 'Look at the new export button' }))?.props.backgroundColor).toBe(undefined)
   await ui.unmount()
+})
+
+test("a plugin's turn starts a fork only when Claude used a tool in it", async ($, on) => {
+  const { clock, w } = world(on)
+  on('tool.call', () => ({ result: 'ok' }))
+  const turn = async (turnId: string, isTool: boolean) => {
+    await $.turn.start({ text: 'The pings plugin sent a message:\nPing', turnId } as any)
+    if (isTool) await $.tool.call({ tool: 'Read', tool_use_id: turnId, file_path: '/w/a' } as any)
+    await $.turn.complete({ answer: 'OK.', durationMs: 1, isAborted: false, turnId, reason: 'answer' } as any)
+    await clock.advance(121_000)
+  }
+  await turn('x1', false)
+  expect(w.asked).toBe(0)
+  await turn('x2', true)
+  expect(w.asked).toBe(1)
 })
 
 test('a tick that ends after the chat changed lands in its own chat', async ($, on) => {
@@ -372,7 +392,6 @@ const end = ($: any, turnId: string, o: object = {}) => $.turn.complete({ answer
 
 test('reload asks the agent once, as the plugin, and reads "Checking…" until the turn of that message ends', async ($, on) => {
   const { clock, w } = world(on)
-  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
   const ui = await mountList($, clock)
   const says = async (t: string) => (await ui.find({ type: 'Text', text: t })) !== undefined
   expect((await ui.find({ type: 'Button', key: 'reload' }))?.text).toBe('↻')
@@ -400,7 +419,6 @@ test('reload asks the agent once, as the plugin, and reads "Checking…" until t
 
 test('a reload that waited more than ten minutes behind a running turn reads "Checking…" in its own turn, and a press then sends nothing', async ($, on) => {
   const { clock, w } = world(on)
-  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
   const ui = await mountList($, clock)
   await ui.press({ key: 'reload' })
   await clock.advance(660_000)
@@ -415,22 +433,22 @@ test('a reload that waited more than ten minutes behind a running turn reads "Ch
   await ui.unmount()
 })
 
-test('a look at the rows in the turn of a reload counts as the check: the time is stamped and no model is called', async ($, on) => {
+test('a look at the rows in the turn of a reload counts as the check: the time is stamped and no fork follows', async ($, on) => {
   const { clock, w } = world(on)
-  on('turn.start', (_$: any, e: any) => ({ turnId: e.turnId }))
-  w.rows = [{ role: 'assistant', text: 'The rows are right.', toolUses: [], uuid: 'u1' }]
+  on('tool.call', () => ({ result: 'ok' }))
   const ui = await mountList($, clock)
-  const turn = async (id: string, text: string) => {
+  const turn = async (id: string, text: string, isLook: boolean) => {
     await start($, id, text)
-    await $.tool.run({ tool: 'mcp__overview__overview', tool_use_id: id } as any)
+    await $.tool.call({ tool: 'Read', tool_use_id: id, file_path: '/w/a' } as any)
+    if (isLook) await $.tool.run({ tool: 'mcp__overview__overview', tool_use_id: id } as any)
     await end($, id, { answer: 'The rows are right.', isAborted: false, reason: 'answer' })
-    await clock.advance(1)
+    await clock.advance(121_000)
   }
   await ui.press({ key: 'reload' })
-  await turn('x1', w.submitted[0].text)
+  await turn('x1', w.submitted[0].text, true)
   expect(w.asked).toBe(0)
-  expect(await ui.find({ type: 'Text', text: 'Checked just now' })).toBeDefined()
-  await turn('x2', 'something else')
+  expect(await ui.find({ type: 'Text', text: 'Checked 2 min ago' })).toBeDefined()
+  await turn('x2', 'something else', false)
   expect(w.asked).toBe(1)
   await ui.unmount()
 })
