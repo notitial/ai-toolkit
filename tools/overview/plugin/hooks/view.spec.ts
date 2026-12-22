@@ -271,7 +271,7 @@ test("/clear while the old check waits: the new chat's /overview on is not undon
 
 test('a message typed while the chat may not send is never sent, even when that changes before its turn ends', async () => {
   const f = fake()
-  f.h.dataRules = ['zdr']
+  f.h.surfaces = ['terminal']
   await f.$.state.set({ key: 'cursor' }, { sid: SID, uuid: 'u1' })
   await heard(f.$, { origin: PERSON, text: 'secret typed while off' })
   assert.equal(f.h.state.get('cursor')?.value, null)
@@ -279,7 +279,7 @@ test('a message typed while the chat may not send is never sent, even when that 
   await f.$.state.set({ key: 'cursor' }, { sid: SID, uuid: 'u1' })
   await heard(f.$, { origin: PERSON, text: '/review', command: 'review' })
   assert.equal(f.h.state.get('cursor')?.value, null)
-  f.h.dataRules = []
+  f.h.surfaces = ['vscode']
   f.say('assistant', 'answer')
   f.h.answers.push(JSON.stringify({ add: [], done: [] }))
   await turnEnd(f.$, { reason: 'answer' }, 'answer', async () => undefined)
@@ -328,7 +328,7 @@ test('/overview off, a turn and /overview on, all while a check waits for the mo
   }
 })
 
-test('a data rule that starts in a turn and ends right after it: that turn is never sent, though it starts no check itself', async () => {
+test('leaving VS Code in a turn, right at its end: that turn is never sent, though it starts no check itself', async () => {
   const PING = { asked: 'Reply with just "OK."', said: 'OK.', origin: { kind: 'plugin', name: 'pings' } }
   for (const [name, t] of [['an echo', PING], ['interrupted', { asked: 'go on', said: 'half', reason: 'aborted' }]] as const) {
     resetCheck()
@@ -336,19 +336,19 @@ test('a data rule that starts in a turn and ends right after it: that turn is ne
     f.h.answers.push(NOTHING, NOTHING)
     await live(f, 'one', 'first')
     await f.timers()
-    await live(f, t.asked, t.said, { ...t, atEnd: () => (f.say('assistant', 'written under the rule'), void (f.h.dataRules = ['zdr'])) })
-    f.h.dataRules = []
+    await live(f, t.asked, t.said, { ...t, atEnd: () => (f.say('assistant', 'written outside VS Code'), void (f.h.surfaces = ['terminal'])) })
+    f.h.surfaces = ['vscode']
     await live(f, 'two', 'second')
     await f.timers()
     assert.equal(f.h.prompts.length, 2, name)
-    assert.doesNotMatch(f.h.prompts[1]!, /written under the rule/, name)
+    assert.doesNotMatch(f.h.prompts[1]!, /written outside VS Code/, name)
     assert.match(f.h.prompts[1]!, /<claude_wrote>\nsecond\n/, name)
   }
 })
 
 test('sending stops and starts again in the middle of a turn, while the check of the one before waits: nothing of that time is sent', async () => {
   for (const [name, stop, start] of [['off and on', (f: F) => overview(f.$, PERSON, 'off'), (f: F) => overview(f.$, PERSON, 'on')],
-    ['a rule, seen by one message', async (f: F) => ((f.h.dataRules = ['zdr']), heard(f.$, { origin: PERSON, text: 'my password is hunter2' })), async (f: F) => void (f.h.dataRules = [])]] as const) {
+    ['leaving VS Code, seen by one message', async (f: F) => ((f.h.surfaces = ['terminal']), heard(f.$, { origin: PERSON, text: 'my password is hunter2' })), async (f: F) => void (f.h.surfaces = ['vscode'])]] as const) {
     resetCheck()
     const f = fake()
     f.h.answers.push(NOTHING, async () => {

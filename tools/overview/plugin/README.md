@@ -4,7 +4,7 @@ A pane beside each Claude Code chat: what needs the person, what is in progress,
 
 ## What is sent
 
-After a turn, unless the chat's own agent kept the overview itself, one request goes to Haiku. It holds the open rows, the person's message and the messages typed during the turn (the phone under Remote Control included, in a VS Code chat), the last 12,000 characters of Claude's replies and the names of the files the chat wrote. Only secrets are masked, by Claude Code's own masking; other personal text goes as written. Nothing is sent when the chat is not in VS Code or an organization data rule applies. The per-chat files stay in `~/.claude/overview` after `/overview off` and are never deleted by the plugin.
+After a turn, unless the chat's own agent kept the overview itself, one request goes to Haiku. It holds the open rows, the person's message and the messages typed during the turn (the phone under Remote Control included, in a VS Code chat), the last 12,000 characters of Claude's replies and the names of the files the chat wrote. Only secrets are masked, by Claude Code's own masking; other personal text goes as written. The request runs in the same session and on the same account as the chat, so anything the chat sends to its main model may go to Haiku as well; the plugin checks no organization data rule. Nothing is sent when the chat is not in VS Code or after `/overview off`. The per-chat files stay in `~/.claude/overview` after `/overview off` and are never deleted by the plugin.
 
 A short fixed instruction is added to the chat's system prompt wherever the overview tool is offered: keep the rows current, close a row in the turn its result is reported, and list only this chat's own work. It holds nothing of the chat.
 

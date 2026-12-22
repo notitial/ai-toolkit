@@ -52,7 +52,9 @@ masked, and that by Claude Code's own masking. That makes it something a person 
   turn, and so cost usage, in a chat where nothing happened. A reload button in the pane covers the moment a row looks
   stale.
 - **The plugin's README states what is sent** and what is kept, and how to turn it off for one chat (`/overview off`).
-  It sends nothing outside VS Code and nothing under an organization data rule.
+  It sends nothing outside VS Code and nothing after `/overview off`. The request to Haiku runs in the same session and on
+  the same account as the chat, so anything sent to the main model may go to Haiku too; the plugin checks no
+  organization data rule.
 
 ## Consequences
 

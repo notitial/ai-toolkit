@@ -130,7 +130,6 @@ export const SCREEN = {
 // Why the overview is off, as the pane and /overview say it.
 export const WHY = {
   person: 'Off for this chat. /overview on switches it on.',
-  rules: "Off: an organization's data rule applies to this chat.",
   badId: 'This overview cannot be saved for this chat.',
 }
 

@@ -32,7 +32,6 @@ function world(on: any, list: unknown = LIST) {
   if (list !== undefined) put(FILE, JSON.stringify(list))
   on('session.id', () => ({ value: w.sid }))
   on('session.surfaces', () => ({ value: w.surfaces }))
-  on('session.info', () => ({ value: { dataRules: [] } }))
   on('process.run', (_$: any, e: any) => (w.ran.push(e.argv), { value: { exitCode: 0, stdout: '', stderr: '' } }))
   on('session.redact', (_$: any, e: any) => ({ value: e.text }))
   on('session.messages', () => ({ value: w.rows }))

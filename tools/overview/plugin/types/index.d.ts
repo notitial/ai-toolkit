@@ -9,7 +9,7 @@ export type Late = 'check' | 'full' | 'unsaved'
 // What the checks of this chat cost: checks run, turns skipped because the agent kept the overview itself, and the model's tokens.
 export type Spend = { checks: number; skips: number; in: number; out: number }
 export type Doc = { v: 2; about: string; checked?: number; spend?: Spend; n: number; items: Item[]; late?: Late; off?: boolean }
-export type Why = 'person' | 'rules' | 'badId' | 'unreadable' | 'surface'
+export type Why = 'person' | 'badId' | 'unreadable' | 'surface'
 export type View = { sid: string; doc: Doc; why?: Why }
 export type Fx = Record<string, { kind: 'tick' | 'glow'; at: number; step?: number; sid?: string }>
 export type Seat = { isShut: boolean; isAsked: boolean; isUp: boolean }
