@@ -26,6 +26,7 @@ on_redirect() { echo "R[\$CWD] <\$1>"; }
 CWD=/s
 [ -z "\${PARSE_SET_U:-}" ] || set -u
 [ -z "\${PARSE_STALE:-}" ] || SP_T0=\$((SECONDS - 10))
+[ -z "\${PARSE_ROOM:-}" ] || SP_T0=\$((SECONDS + 300))  # a long case about what is read, not how fast: a busy machine must not deny it
 [ -z "\${PARSE_ALLHD:-}" ] || SP_ALL_HEREDOCS=1
 shell_parse "\$1"
 RUN
@@ -145,7 +146,7 @@ PARSE_ALLHD=1 expect "opt-in: a here-string that is no script is read all the sa
 expect "no opt-in: a here-string is data" "ssh h <<< 'rm /x'" 'C[/s] <ssh> <h>'
 # a body of many refused lines is read line by line, with no cap (it took 100 lines to crash bash 3.2 once, and a cap denied what it could not read)
 BODY=$(awk 'BEGIN { for (i = 0; i < 400; i++) print "echo (in that case) " i; print "rm /x" }')
-PARSE_ALLHD=1 expect "opt-in: 400 refused lines, then a command" "ssh h <<EOF
+PARSE_ROOM=1 PARSE_ALLHD=1 expect "opt-in: 400 refused lines, then a command" "ssh h <<EOF
 $BODY
 EOF" 'C[/s] <ssh> <h>' 'C[/s] <rm> </x>'
 # SP_LENIENT and SP_ALL_HEREDOCS in the environment are dropped when the lib is sourced: a hook sets them itself
@@ -263,6 +264,7 @@ N=0
 on_command() { N=\$((N + 1)); }
 on_redirect() { :; }
 CWD=/s
+SP_T0=\$((SECONDS + 300))  # as PARSE_ROOM above
 g() { local i; for ((i = 0; i < 400; i++)); do shell_parse "echo \$i"; done; echo "done \$N"; }
 g
 LOOP
