@@ -637,6 +637,7 @@ cat > "$IN" <<'JSON'
   "hooks": {
     "Stop": [{"hooks": [{"type": "command", "command": "stop-a"}]}],
     "Custom": [{"hooks": [{"type": "command", "command": "custom"}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "failed"}]}],
     "PreToolUse": [
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "second"}]},
       {"matcher": "Edit", "hooks": [{"type": "command", "command": "first"}]}
@@ -706,7 +707,7 @@ expect_true "permissions: allow, ask, deny, then other keys" test "$(jq -c '.per
 expect_true "allow: Bash, git-mcp, github sorted, other mcp" test "$(jq -c '.permissions.allow' "$OD")" = '["Bash(ls *)","Bash(wc *)","mcp__git-mcp__git_add","mcp__git-mcp__git_status","mcp__github__actions_get","mcp__github__get_me","mcp__plugin_context7_context7__query-docs"]'
 expect_true "ask: caffeinate, lock, other Bash, Edit, mcp" test "$(jq -c '.permissions.ask' "$OD")" = '["Bash(caffeinate:*)","Bash(~/.claude/tools/workspace-lock.sh clear *)","Bash(other thing)","Edit(//**/.mcp.json)","mcp__github__actions_run_trigger"]'
 expect_true "deny: Bash, github sorted, other mcp, Edit ~/, other Edit, Read in original order" test "$(jq -c '.permissions.deny' "$OD")" = '["Bash(gh:*)","Bash(security:*)","mcp__github__create_branch","mcp__github__push_files","mcp__plugin_github_github","Edit(~/.zshrc)","Edit(//opt/other/**)","Read(//**/.env*)","Read(~/.netrc)","Read(**/.env.*)","Read(!.env.example)"]'
-expect_true "hooks: known events in order, others after" test "$(jq -c '.hooks | keys_unsorted' "$OD")" = '["SessionStart","PreToolUse","Stop","Custom"]'
+expect_true "hooks: known events in order, others after" test "$(jq -c '.hooks | keys_unsorted' "$OD")" = '["SessionStart","PreToolUse","PostToolUseFailure","Stop","Custom"]'
 expect_true "the entries within an event keep their order" test "$(jq -c '[.hooks.PreToolUse[].hooks[0].command]' "$OD")" = '["second","first"]'
 ic order "$OD"
 expect_rc "order exits 0 on its own output" 0

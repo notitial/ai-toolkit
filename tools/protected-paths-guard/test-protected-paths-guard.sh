@@ -1,5 +1,6 @@
 #!/bin/bash
 # Tests for hooks/protected-paths-guard.sh (HOOK=<path> tests another copy). Run: bash tools/protected-paths-guard/test-protected-paths-guard.sh
+# --timed runs only the cases held to a clock, --untimed the rest: tools/test-all.sh runs the timed ones with nothing beside them.
 # The hook runs from a temp copy under HOOK_SHELL (default /bin/bash, 3.2) with HOME pointed at a temp folder, so a
 # deny never writes to the live audit log. The tree built below: a protected folder (with the marker), a clone with no
 # marker, a second protected folder standing for a state folder under HOME, and settings files. Each case expects deny
@@ -62,10 +63,7 @@ gitmcp() { expect "$1" "git: $2 $3" "$(call "mcp__git-mcp__$2" "$3" "${4:-$CLONE
 d=deny
 p=pass
 
-# ---- case-folded verbs ----
-bash_ $d "RM -f $LIVE/tools/a.ts"
-bash_ $d "Cp /tmp/x $LIVE/tools/a.ts"
-bash_ $d "find $LIVE/tools -exec RM {} +"
+if [ "${1:-}" != --untimed ]; then
 # ---- one name repeated tens of thousands of times: each word was cheap alone, and 100 KB of them took 5 s, 400 KB passed the 10 s timeout ----
 # (the text goes in on stdin: it is too long for an argument). A name that exists in the session folder counts once; the clock is checked per word.
 # Only the time is pinned: the decision (a deny at the 6 s budget, or a pass on a quick machine) depends on the machine.
@@ -73,6 +71,24 @@ t0=$SECONDS
 got=$(awk 'BEGIN { printf "echo $(date) "; for (i = 0; i < 60000; i++) printf "tools "; print "; touch x" }' \
   | jq -Rs --arg w "$CLONE" '{tool_name: "Bash", tool_input: {command: .}, cwd: $w}' | HOME="$H" "$SH" "$T/hooks/protected-paths-guard.sh" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "pass"')
 if [ $((SECONDS - t0)) -lt 9 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: 60000 repeated names took $((SECONDS - t0)) s (limit 9; got $got)"; fi
+# many capitalised bare words plus a substitution, then a write to a protected path: denied well inside the hook's 10 s timeout
+# (a fork per capitalised word took 13 s, and a call past the timeout goes through)
+t0=$SECONDS
+bash_ $d "echo \$(date) $(printf 'A %.0s' $(seq 1 4500)); cp /tmp/x $LIVE/tools/a.ts" "$CLONE"
+if [ $((SECONDS - t0)) -lt 8 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: 4500 capitalised words took $((SECONDS - t0)) s (limit 8)"; fi
+# the same for a find with many -exec of a capitalised word (a fork each): the clock budget denies it
+t0=$SECONDS
+bash_ $d "find /tmp $(printf -- '-exec Ab {} \\; %.0s' $(seq 1 3000)); cp /tmp/x $LIVE/tools/a.ts" "$CLONE"
+if [ $((SECONDS - t0)) -lt 8 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: 3000 find -exec words took $((SECONDS - t0)) s (limit 8)"; fi
+fi
+if [ "${1:-}" = --timed ]; then echo "protected-paths-guard, timed: $PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]; exit; fi
+# The rest is about the decision, not the time: a busy machine must not turn a pass into the 6 s budget's deny.
+echo 'SP_T0=$((SECONDS + 300))' >>"$T/hooks/lib/shell-parse.sh"
+
+# ---- case-folded verbs ----
+bash_ $d "RM -f $LIVE/tools/a.ts"
+bash_ $d "Cp /tmp/x $LIVE/tools/a.ts"
+bash_ $d "find $LIVE/tools -exec RM {} +"
 # ---- ~+ and ~user, and a glob in the last component of a name in ~/.claude ----
 bash_ $d "cp /tmp/x ~+/a.ts" "$LIVE/tools"
 bash_ $p "cp /tmp/x ~+/a.ts" "$CLONE/tools"
@@ -217,15 +233,6 @@ bash_ $p "echo hi $(printf ' 2>/dev/null%.0s' $(seq 1 90))" "$CLONE"
 bash_ $d "touch '/tmp/x|$LIVE|0|hooks/g.sh'; cd $LIVE; touch hooks/g.sh" "$CLONE"
 bash_ $d "touch /tmp/$(printf 'a/%.0s' $(seq 1 600))x" "$CLONE"
 bash_ $p "echo \$(x) $(printf ' 2>&1%.0s' $(seq 1 900))" "$CLONE"
-# many capitalised bare words plus a substitution, then a write to a protected path: denied well inside the hook's 10 s timeout
-# (a fork per capitalised word took 13 s, and a call past the timeout goes through)
-t0=$SECONDS
-bash_ $d "echo \$(date) $(printf 'A %.0s' $(seq 1 4500)); cp /tmp/x $LIVE/tools/a.ts" "$CLONE"
-if [ $((SECONDS - t0)) -lt 8 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: 4500 capitalised words took $((SECONDS - t0)) s (limit 8)"; fi
-# the same for a find with many -exec of a capitalised word (a fork each): the clock budget denies it
-t0=$SECONDS
-bash_ $d "find /tmp $(printf -- '-exec Ab {} \\; %.0s' $(seq 1 3000)); cp /tmp/x $LIVE/tools/a.ts" "$CLONE"
-if [ $((SECONDS - t0)) -lt 8 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: 3000 find -exec words took $((SECONDS - t0)) s (limit 8)"; fi
 # mkfifo and mknod are write verbs for a text with a substitution too
 bash_ $d "mkfifo \$(mktemp -u)" "$LIVE"
 bash_ $d "echo \$(date); mknod x p" "$LIVE"

@@ -439,6 +439,7 @@ done
 echo "== runtime state"
 remove_path "$HOME_DIR/.local/state/claude-statusline" "statusline readings"
 remove_path "$HOME_DIR/.local/state/claude-update-check" "update-check state"
+remove_path "$HOME_DIR/.local/state/claude-slow-command" "slow-command reminder state"
 remove_path "$HOME_DIR/.claude/overview-declined" "the remembered no to the chat overview"
 # The install-time settings /setup-toolkit wrote. Keys another installer added to the file go with it.
 CONF="$HOME_DIR/.claude/install.conf"

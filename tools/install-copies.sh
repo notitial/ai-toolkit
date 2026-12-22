@@ -453,8 +453,8 @@ cmd_status() {
 # ask, deny, then any other key. allow: Bash, mcp__git-mcp__, mcp__github__, other mcp__ (each mcp group sorted), then the
 # rest. ask: caffeinate, workspace-lock, other Bash, Edit, mcp__, the rest. deny: Bash, mcp__github__ (sorted), other
 # mcp__, Edit(~/...), other Edit, Read, the rest. A group not marked sorted keeps its original relative order, so a
-# Read(!...) exception a user added stays after its rule. hooks: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop,
-# SessionEnd, then other events in their original order; the entries within an event keep their order.
+# Read(!...) exception a user added stays after its rule. hooks: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
+# PostToolUseFailure, Stop, SessionEnd, then other events in their original order; the entries within an event keep their order.
 # Exit 1 on a missing, unreadable or invalid file (or no jq), 2 on a bad call.
 cmd_order() {
   [ $# = 1 ] || { fail "usage: install-copies.sh order <file>"; return 2; }
@@ -487,7 +487,7 @@ cmd_order() {
       else . end;
     def order_keys(rk): [to_entries | to_entries[] | {i: .key, k: .value.key, v: .value.value}] | sort_by([(.k | rk), .i])
       | map({key: .k, value: .v}) | from_entries;
-    def hook_events: order_keys(rank(["SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","Stop","SessionEnd"]));
+    def hook_events: order_keys(rank(["SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","PostToolUseFailure","Stop","SessionEnd"]));
     def perm_rank: rank(["allow","ask","deny"]);
     order_keys(top_rank)
     | if (.permissions | type) == "object" then

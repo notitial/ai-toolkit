@@ -272,6 +272,30 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "_comment": "After a Bash command that took over a minute, reminds the model to run long commands in the background and make slow ones finish sooner. At most once every 10 minutes and 30 times per session; the state is ~/.local/state/claude-slow-command/. Fails open. Never decides, never denies.",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/slow-command-reminder.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "_comment": "The same reminder for a long command that failed: a failed Bash call arrives here, not on PostToolUse.",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/slow-command-reminder.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SessionStart": [
