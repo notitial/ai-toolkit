@@ -51,8 +51,7 @@ export async function why($: any, sid: string, doc: Doc): Promise<Why | undefine
   if (!isSid(sid)) return 'badId'
   if (doc.off === true) return 'person'
   if (!(await $.session.surfaces()).includes('vscode')) return 'surface'
-  const rules = (await $.session.info()).dataRules
-  return !Array.isArray(rules) || rules.length > 0 ? 'rules' : undefined
+  return undefined
 }
 
 // prompt.submit: who sent each message, and its first REDACT_MAX characters (only the person's are ever sent: `prompt`). This plugin's own message

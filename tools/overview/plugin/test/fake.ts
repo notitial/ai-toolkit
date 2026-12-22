@@ -23,7 +23,6 @@ export function fake(o: { env?: Record<string, string> } = {}) {
     version: 0,
     sid: 'sid-00000001',
     surfaces: ['vscode'] as string[],
-    dataRules: [] as string[] | undefined,
     rows: [] as { role: 'user' | 'assistant'; text: string; uuid: string; toolUses?: unknown[] }[],
     // How many of the next `after` reads are denied.
     denies: 0,
@@ -65,7 +64,6 @@ export function fake(o: { env?: Record<string, string> } = {}) {
     session: {
       id: async () => h.sid,
       surfaces: async () => h.surfaces,
-      info: async () => (h.dataRules === undefined ? {} : { dataRules: h.dataRules }),
       // Masks what looks like a key, as a whole: a cut key is not found.
       redact: async (t: string) => {
         if (t.length > 100_000) throw new Error('too long')

@@ -109,20 +109,15 @@ test('why: each reason, as the list shows it', async () => {
   const d = empty()
   assert.equal(await why(f.$, SID, d), undefined)
   assert.equal(await why(f.$, 'bad id', d), 'badId')
-  f.h.dataRules = undefined
-  assert.equal(await why(f.$, SID, d), 'rules')
-  f.h.dataRules = []
   assert.equal(await why(f.$, SID, { ...d, off: true }), 'person')
   f.h.surfaces = ['terminal']
   assert.equal(await why(f.$, SID, d), 'surface')
 })
 
-test('it never sends for a chat that is off, not in VS Code, or under a data rule', async () => {
+test('it never sends for a chat that is off or not in VS Code', async () => {
   for (const [why, set] of [
     ['off', (f: F) => f.file(P, JSON.stringify({ v: 1, n: 0, items: [], off: true }))],
     ['terminal', (f: F) => (f.h.surfaces = ['terminal'])],
-    ['no rules field', (f: F) => (f.h.dataRules = undefined)],
-    ['a rule', (f: F) => (f.h.dataRules = ['zdr'])],
   ] as const) {
     resetCheck()
     const f = setup()
@@ -149,17 +144,17 @@ test('off, a turn, on, a turn: nothing written while it was off is ever sent', a
   assert.match(f.h.prompts[1]!, /<claude_wrote>\nafter on\n/)
 })
 
-test('a data rule, turns (an error one too), no rule: nothing of that time is ever sent', async () => {
+test('not in VS Code, turns (an error one too), back in VS Code: nothing of that time is ever sent', async () => {
   const f = setup()
   f.h.answers.push(ans())
   await f.turn('one', 'first answer')
-  f.h.dataRules = ['zdr']
+  f.h.surfaces = ['terminal']
   await f.turn('my password is hunter2', 'written while off')
   assert.equal(cursor(f), null)
   const before = f.h.files.get(P)?.text
   await f.turn('secret plan', 'failed while off', { reason: 'error' })
   assert.equal(f.h.files.get(P)?.text, before)
-  f.h.dataRules = []
+  f.h.surfaces = ['vscode']
   f.h.answers.push(ans())
   await f.turn('back on', 'after on')
   assert.equal(f.h.prompts.length, 2)
