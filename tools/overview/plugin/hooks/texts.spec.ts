@@ -34,6 +34,9 @@ test("the fork's question carries the rows closed last, apart from the open ones
   assert.equal(q.split('(closed by the person').length - 1, 20)
   assert.ok(q.includes('Row 25.') && q.includes('Row 6.') && !q.includes('Row 5.'))
   assert.ok(FORK.includes('a closed row again, even in other words, unless the chat raised it anew after it was closed'))
+  // The chat answers the message about the person's clicks, at times with "still waiting": that alone must not bring the row back.
+  assert.ok(FORK.includes("what Claude says in direct answer to the message about the person's clicks on the overview does not raise it anew, a later turn that really asks for it again does"))
+  assert.ok(clicked([], []).startsWith("The person clicked rows on this chat's overview."))
   assert.ok(forkPrompt([], []).endsWith('<closed_items>\n(none)\n</closed_items>'))
 })
 

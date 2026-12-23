@@ -41,7 +41,7 @@ Do not add:
 - a closing question that only offers more work ("what next?", "anything else?");
 - "work" or "wait" for something already finished by the end of the text: later text wins over earlier text;
 - something an open row already covers, even in other words. Never add it twice;
-- a closed row again, even in other words, unless the chat raised it anew after it was closed;
+- a closed row again, even in other words, unless the chat raised it anew after it was closed; what Claude says in direct answer to the message about the person's clicks on the overview does not raise it anew, a later turn that really asks for it again does;
 - a step for the person that belongs to another session's work, when Claude only reports or passes it on. ${OWN}
 
 Go through the open rows one by one. Close a row (give its id in "done") when:
