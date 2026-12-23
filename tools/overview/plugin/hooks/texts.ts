@@ -123,7 +123,7 @@ export const WHY = {
 export const COMMAND = {
   description: 'This chat\'s overview: on, off, or show it',
   on: 'The overview is on for this chat.',
-  off: 'The overview is off for this chat. Nothing of this chat is sent to the check.',
+  off: 'The overview is off for this chat. No check runs while it is off; once it is on again, a check reads the whole chat, this part included.',
   unsaved: { on: 'Not saved: the overview is still off for this chat.', off: 'Not saved: the overview is still on, and this chat is still checked.' },
   notPerson: 'Only the person can switch the overview.',
   usage: 'Use /overview, /overview on or /overview off.',

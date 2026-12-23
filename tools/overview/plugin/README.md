@@ -10,7 +10,7 @@ For the turns in which the agent forgets, the plugin checks once: two minutes af
 
 A turn counts when you or another Claude session started it, or when a plugin started it and Claude used a tool in it, so a plugin's ping costs nothing and does not put the check off. Turns Claude Code starts itself, for a finished background task or a scheduled prompt, count as yours do.
 
-No fork runs when the agent changed rows since the last check, when the chat is not in VS Code, after `/overview off`, or when the chat's prompt cache is cold. A `/clear` within the two minutes ends the wait, so those turns get no fork. A fork that gives no answer, or one of the wrong shape, changes no row and is not tried again. The rows a fork writes are masked for secrets by Claude Code's own masking; other personal text is kept as written. The per-chat files stay in `~/.claude/overview` after `/overview off` and are never deleted by the plugin.
+No fork runs when the agent changed rows since the last check, when the chat is not in VS Code, after `/overview off`, or when the chat's prompt cache is cold. No check runs while the overview is off; once it is on again, a check reads the whole chat, that part included. A `/clear` within the two minutes ends the wait, so those turns get no fork. A fork that gives no answer, or one of the wrong shape, changes no row and is not tried again. The rows a fork writes are masked for secrets by Claude Code's own masking; other personal text is kept as written. The per-chat files stay in `~/.claude/overview` after `/overview off` and are never deleted by the plugin.
 
 ## The pane
 
