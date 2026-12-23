@@ -25,7 +25,7 @@ and a fork of the chat fills gaps. That makes it something a person decides on, 
   Rejected.
 - **Source in `tools/overview/plugin`, loaded by a link that `/setup-toolkit` makes after asking: chosen.**
 
-How the rows stay right (amended 2026-12-23). The options were compared by replaying one recorded chat, in which other
+How the rows stay right (amended 2026-12-23). The options were compared by replaying a made-up chat, in which other
 sessions report to this one, and scoring the open rows at fixed turns:
 
 - **A small model (Haiku) reads each turn and edits the rows: the first build, dropped.** It saw one turn at a time, so
@@ -33,8 +33,8 @@ sessions report to this one, and scoring the open rows at fixed turns:
   it the last 50,000 to 100,000 tokens did not fix that.
 - **Only the chat's own agent keeps the rows.** Nearly no wrong row in the same replay, but a chat whose agent forgets
   goes stale.
-- **A fork of the chat after every turn.** Few missed rows, at about ten times the price of a tool call, and on a smaller
-  model it listed other sessions' work.
+- **A fork of the chat as the only writer of the rows.** Few missed rows, at about ten times the price of a tool
+  call, and on a smaller model it listed other sessions' work.
 - **The agent keeps the rows, and a fork checks only a quiet spell in which it changed none: chosen.**
 
 ## Decision
@@ -77,8 +77,8 @@ sessions report to this one, and scoring the open rows at fixed turns:
 - A person who answers yes pays for a tool call here and there and a fork after some quiet spells. Nothing goes to a
   model the chat does not already use. The recommendation is the owner's call, and a different default would be a
   one-line change to the question.
-- How well the rows are kept depends on the chat's model: in the replay, one that rarely calls the tool leaves the work
-  to the fork.
+- How well the rows are kept depends on the chat's model: in a second made-up chat, a small coding job, one that rarely
+  calls the tool left the work to the fork.
 - A pull updates the plugin for everyone who linked it. A change to what it sends or when it forks needs the README and the
   setup question changed in the same commit.
 - `tools/test-all.sh` gains a second way to show a skip (a suite that exits 77). This suite never does so in CI, where a
