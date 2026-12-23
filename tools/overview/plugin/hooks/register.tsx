@@ -3,7 +3,7 @@
 import type { Register } from 'claude-code'
 import type { Doc, Item } from './rules.ts'
 import { isFresh, KINDS, reopen, tick } from './rules.ts'
-import { turnEnd } from './check.ts'
+import { toolCalled, turnEnd, turnStarted } from './check.ts'
 import { getFx, getMinute, getSeat, getShowDone, getView, patchFx, patchSeat, setMinute, setShowDone, setView } from './store.ts'
 import { ago, COMMAND, SCREEN, SECTION, TOOL, WHY } from './texts.ts'
 import { change, clickedRow, ended, heard, hide, isOff, isReloading, omit, open, openDoc, PANE, reload, reloadEnded, reloadStarted, show, sync, overview, useTool } from './view.ts'
@@ -82,7 +82,14 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) turnStarted(e.text)
     if (e.agentId === undefined) await reloadStarted($, e).catch(() => undefined)
+    return next(e)
+  })
+
+  // A tool Claude uses makes a plugin's turn count; a tool another plugin calls itself does not.
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId === undefined) toolCalled(next.origin.plugin)
     return next(e)
   })
 
@@ -90,7 +97,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agentId === undefined) await reloadEnded($, e.turnId).catch(() => undefined)
     if (e.agentId === undefined) await sync($).catch(() => undefined)
-    await turnEnd($, e as any, e.answer, (sid, doc, added) => landed($, sid, doc, added)).catch(() => undefined)
+    if (e.agentId === undefined) turnEnd($, (sid, doc, added) => landed($, sid, doc, added))
     return r
   })
 

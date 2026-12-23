@@ -1,107 +1,308 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { fake, HOME } from '../test/fake.ts'
-import { drop, hear, leave, resetCheck, toolUsed, turnEnd, why } from './check.ts'
-import { DAY_MS, empty, parseDoc } from './rules.ts'
+import { fake, HOME, T0 } from '../test/fake.ts'
+import { docsWritten, heard, leave, QUIET_MS, resetCheck, toolCalled, toolUsed, turnEnd, turnStarted, why } from './check.ts'
+import { empty, parseDoc } from './rules.ts'
+import { useTool } from './view.ts'
 
 const SID = 'sid-00000001'
+const NEW = 'sid-00000002'
 const P = `${HOME}/.claude/overview/${SID}.json`
 const ans = (add: string[] = [], done: string[] = []) => JSON.stringify({ add: add.map(text => ({ kind: 'you', text })), done })
 const PERSON = { kind: 'composer' }
 const PLUGIN = { kind: 'plugin', name: 'pings' }
-const PING = 'Ping: reply with just "OK." Use no tools.'
+const list = (items: object[] = [], more: object = {}) => JSON.stringify({ v: 2, about: empty().about, n: 9, items, ...more })
+const row = (id: string, text: string, more: object = {}) => ({ id, kind: 'you', text, at: T0, ...more })
 
 type F = ReturnType<typeof fake>
 function setup() {
   const f = fake()
   const lands: { sid: string; added: string[] }[] = []
   const landed = async (sid: string, _doc: unknown, added: string[]) => void lands.push({ sid, added })
-  // One turn: a message from `origin`, Claude's text, the turn's end, then every timer.
-  const turn = async (asked: string, said: string, o: { origin?: object; reason?: string; agentId?: string } = {}) => {
-    hear({ origin: o.origin ?? PERSON, text: asked })
-    f.say('user', asked)
-    f.say('assistant', said)
-    await turnEnd(f.$, { reason: o.reason ?? 'answer', agentId: o.agentId }, said, landed)
-    await f.timers()
+  // One turn of the main loop as the hooks run it. A plugin's message is framed by the time its turn starts.
+  const turn = (text = 'go on', o: { origin?: { kind: string }; tool?: boolean } = {}) => {
+    const origin = o.origin ?? PERSON
+    heard({ origin, text })
+    turnStarted(origin.kind === 'plugin' ? `The pings plugin sent a message:\n${text}` : text)
+    if (o.tool === true) toolCalled('engine')
+    turnEnd(f.$, landed)
   }
   return { ...f, lands, landed, turn }
 }
-const doc = (f: F) => parseDoc(f.h.files.get(P)?.text ?? '')
-const cursor = (f: F) => f.h.state.get('cursor')?.value
+const doc = (f: F, sid = SID) => parseDoc(f.h.files.get(P.replace(SID, sid))?.text ?? '')
+const due = (f: F) => f.h.timers.map(t => t.at - T0)
 
 beforeEach(resetCheck)
 
-test("a turn's answer: the person's words and Claude's text go out once, the items land, the cursor moves", async () => {
+test('two quiet minutes after a counted turn: one fork at low effort, its rows land, the time is stamped and the fork is counted', async () => {
   const f = setup()
-  f.h.answers.push(ans(['Reload each VS Code window']))
-  await f.turn('please fix the build', 'Fixed. Reload each VS Code window to pick it up.')
-  assert.equal(f.h.prompts.length, 1)
-  assert.match(f.h.prompts[0]!, /<starting_message from="person">\nplease fix the build\n/)
-  assert.match(f.h.prompts[0]!, /<claude_wrote>\nFixed\. Reload each VS Code window/)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Reload each VS Code window'])
-  assert.deepEqual(f.lands, [{ sid: SID, added: ['t1'] }])
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u2' })
-  f.h.answers.push(ans())
-  await f.turn('next', 'Second answer.')
-  assert.doesNotMatch(f.h.prompts[1]!, /Fixed\./)
-  assert.match(f.h.prompts[1]!, /<claude_wrote>\nSecond answer\.\n/)
+  f.file(P, list([row('t1', 'Merge PR 11')]))
+  f.h.answers.push(ans(['Reload each VS Code window'], ['t1']))
+  f.turn('please fix the build')
+  assert.deepEqual(due(f), [QUIET_MS])
+  assert.equal(QUIET_MS, 120_000)
+  await f.timers()
+  assert.deepEqual(f.h.forks.map(r => r.effort), ['low'])
+  assert.match(f.h.prompts[0]!, /<open_items>\nt1 \[you\] \(added by you \d\d:\d\d\) Merge PR 11\n<\/open_items>\n\n<closed_items>\n\(none\)\n<\/closed_items>$/)
+  assert.deepEqual(doc(f)?.items.map(i => [i.text, i.done?.by]), [['Merge PR 11', 'claude'], ['Reload each VS Code window', undefined]])
+  assert.equal(doc(f)?.checked, T0 + QUIET_MS)
+  assert.deepEqual(doc(f)?.spend, { checks: 1, skips: 0, in: 6100, out: 200 })
+  assert.deepEqual(f.lands, [{ sid: SID, added: ['t10'] }])
 })
 
-test('another sender: only who it is goes out; an echo of a plugin, a subagent and an interrupted turn start no check', async () => {
+test("a plugin's turn with no tool use does not count: it starts no fork and does not move one that waits", async () => {
   const f = setup()
-  f.h.answers.push(ans(), ans())
-  await f.turn('Notice: something secret', 'Looked.', { origin: PLUGIN })
-  assert.match(f.h.prompts[0]!, /from="plugin">\n\(a message from plugin, text left out\)/)
-  await f.turn('something secret from a session', 'Read.', { origin: { kind: 'peer' } })
-  assert.match(f.h.prompts[1]!, /from="other">\n\(a message from other, text left out\)/)
-  assert.doesNotMatch(f.h.prompts.join(), /secret/)
-  const before = f.h.files.get(P)?.text
-  await f.turn(PING, 'OK.', { origin: PLUGIN })
-  await f.turn('x', 'y', { agentId: 'a1' })
-  await f.turn('x', 'y', { reason: 'aborted' })
-  assert.equal(f.h.prompts.length, 2)
-  assert.equal(f.h.files.get(P)?.text, before)
+  f.turn('Ping: reply with just "OK."', { origin: PLUGIN })
+  assert.deepEqual(due(f), [])
+  f.turn('go on')
+  f.h.now += 60_000
+  f.turn('Ping: reply with just "OK."', { origin: PLUGIN })
+  // This plugin's own message never comes by prompt.submit.
+  turnStarted('The overview plugin sent a message:\nThe person clicked rows.')
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [QUIET_MS])
 })
 
-test("what a plugin did not dictate is checked: another answer, the same words to a person, a ping in the middle of the person's turn", async () => {
-  for (const [name, said, origin] of [['another answer', 'PR 14 is green, the merge is yours.', PLUGIN], ['a person', 'OK.', PERSON]] as const) {
+test("what counts: the person, another session, a turn the engine starts, and a plugin's turn in which Claude used a tool", async () => {
+  for (const [name, o] of [['person', { origin: PERSON }], ['phone', { origin: { kind: 'bridge' } }], ['session', { origin: { kind: 'peer' } }], ['background task', { origin: { kind: 'task-notification' } }],
+    ['scheduled', { origin: { kind: 'scheduled-trigger' } }], ['plugin with a tool', { origin: PLUGIN, tool: true }]] as const) {
     resetCheck()
     const f = setup()
-    f.h.answers.push(ans())
-    await f.turn(PING, said, { origin })
-    assert.equal(f.h.prompts.length, 1, name)
+    f.turn('x', o)
+    assert.deepEqual(due(f), [QUIET_MS], name)
   }
   resetCheck()
   const f = setup()
-  hear({ origin: PERSON, text: 'fix the build' })
-  f.h.answers.push(ans())
-  await f.turn(PING, 'OK.', { origin: PLUGIN })
-  assert.match(f.h.prompts[0]!, /<starting_message from="person">\nfix the build\n/)
+  turnStarted('The overview plugin sent a message:\nThe person pressed reload.')
+  toolCalled('engine')
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [QUIET_MS], "this plugin's own turn with a tool")
 })
 
-test('a turn that only echoed a plugin is read by the next check, and its message starts nothing there', async () => {
+test("a message delivered into a plugin's running turn makes it count; one queued behind it keeps counting for its own turn", async () => {
   const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  f.say('assistant', 'Merge PR 14.')
-  await f.turn(PING, 'OK.', { origin: PLUGIN })
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u2' })
-  f.h.answers.push(ans())
-  await f.turn('two', 'second')
-  assert.match(f.h.prompts[1]!, /<starting_message from="person">\ntwo\n[\s\S]*<claude_wrote>\nMerge PR 14\.\n\nOK\.\n\nsecond\n/)
+  turnStarted('The pings plugin sent a message:\nPing')
+  heard({ origin: PLUGIN, text: 'Ping again', turnId: 'x1' })
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [])
+  turnStarted('The pings plugin sent a message:\nPing')
+  heard({ origin: PERSON, text: 'also fix the date', turnId: 'x2' })
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [QUIET_MS])
+  resetCheck()
+  const g = setup()
+  heard({ origin: PERSON, text: 'fix the date' })
+  turnStarted('The pings plugin sent a message:\nPing')
+  turnEnd(g.$, g.landed)
+  assert.deepEqual(due(g), [])
+  turnStarted('fix the date')
+  turnEnd(g.$, g.landed)
+  assert.deepEqual(due(g), [QUIET_MS])
 })
 
-test('what Claude wrote before an echo reaches the model even when the agent keeps the overview itself in the next turn', async () => {
+test("a person's message typed into a running turn also counts the turn it starts, when the engine queues it", async () => {
   const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  f.say('assistant', 'PR 14 waits for your merge.')
-  await f.turn(PING, 'OK.', { origin: PLUGIN })
+  turnStarted('The pings plugin sent a message:\nPing')
+  heard({ origin: PERSON, text: 'which one would you take?', turnId: 'x1' })
+  turnEnd(f.$, f.landed)
+  await f.timers()
+  assert.equal(f.h.forks.length, 1)
+  turnStarted('which one would you take?')
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [f.h.now - T0 + QUIET_MS])
+})
+
+test("a slash command or skill the person runs counts, though its turn starts with the command's tags and not the line typed", () => {
+  for (const [line, name, args] of [['/hello there friend', 'hello', 'there friend'], ['/lab-skill', 'lab-skill', '']] as const) {
+    resetCheck()
+    const f = setup()
+    heard({ origin: PERSON, text: line, command: { name } })
+    turnStarted(`<command-message>${name}</command-message>\n<command-name>/${name}</command-name>${args === '' ? '' : `\n<command-args>${args}</command-args>`}`)
+    turnEnd(f.$, f.landed)
+    assert.deepEqual(due(f), [QUIET_MS], line)
+  }
+  resetCheck()
+  const g = setup()
+  heard({ origin: PERSON, text: '/model opus', command: { name: 'model' } })
+  turnStarted('The pings plugin sent a message:\nPing')
+  turnEnd(g.$, g.landed)
+  assert.deepEqual(due(g), [], "a command that starts no turn does not make the next one count")
+})
+
+test("a tool another plugin calls itself does not make a plugin's turn count", () => {
+  const f = setup()
+  turnStarted('The pings plugin sent a message:\nPing')
+  toolCalled('pings')
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [])
+  turnStarted('The pings plugin sent a message:\nPing')
+  toolCalled('engine')
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [QUIET_MS])
+})
+
+test('the same words queued twice count both turns they start', async () => {
+  const f = setup()
+  turnStarted('The pings plugin sent a message:\nPing')
+  heard({ origin: PERSON, text: 'continue', turnId: 'x1' })
+  heard({ origin: PERSON, text: 'continue', turnId: 'x1' })
+  for (let i = 0; i < 2; i++) {
+    turnEnd(f.$, f.landed)
+    await f.timers()
+    turnStarted('continue')
+  }
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [f.h.now - T0 + QUIET_MS])
+})
+
+test('the fork is told the rows closed last, so a settled one does not come back', async () => {
+  const f = setup()
+  f.file(P, list([row('t1', 'Merge PR 11'), row('t2', 'Run the install', { done: { by: 'you', at: f.h.now } })]))
+  f.turn('one')
+  await f.timers()
+  assert.match(f.h.prompts[0]!, /<open_items>\nt1 \[you\][^\n]*Merge PR 11\n<\/open_items>/)
+  assert.match(f.h.prompts[0]!, /<closed_items>\n\[you\] \(closed by the person \d\d:\d\d\) Run the install\n<\/closed_items>/)
+})
+
+test('a counted turn starts the wait anew: none runs while it works, one after it', async () => {
+  const f = setup()
+  f.turn('one')
+  heard({ origin: PERSON, text: 'two' })
+  turnStarted('two')
+  assert.deepEqual(due(f), [])
+  f.h.now += 500_000
+  turnEnd(f.$, f.landed)
+  assert.deepEqual(due(f), [500_000 + QUIET_MS])
+  f.turn('three', { origin: PLUGIN, tool: true })
+  assert.deepEqual(due(f), [500_000 + QUIET_MS])
+  assert.equal(f.h.timers.length, 1)
+})
+
+test('no fork when the agent changed rows since the last check; the quiet spell after the next counted turn has one', async () => {
+  const f = setup()
+  f.turn('one')
   toolUsed()
-  f.h.answers.push(ans(['Merge PR 14']))
-  await f.turn('two', 'second')
-  assert.match(f.h.prompts[1] ?? '', /PR 14 waits for your merge\./)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Merge PR 14'])
+  await f.timers()
+  assert.equal(f.h.forks.length, 0)
+  f.turn('ping', { origin: PLUGIN })
+  await f.timers()
+  assert.equal(f.h.forks.length, 0)
+  f.turn('two')
+  await f.timers()
+  assert.equal(f.h.forks.length, 1)
+})
+
+test('no fork, nothing written, when the overview is off, unreadable or not in VS Code, or the prompt cache is not warm', async () => {
+  for (const [name, set] of [
+    ['off', (f: F) => f.file(P, list([], { off: true }))],
+    ['unreadable', (f: F) => f.file(P, 'not json')],
+    ['terminal', (f: F) => void (f.h.surfaces = ['terminal'])],
+    ['cold', (f: F) => void (f.h.isWarm = false)],
+    ['no cache yet', (f: F) => void (f.h.isWarm = undefined)],
+  ] as const) {
+    resetCheck()
+    const f = setup()
+    set(f)
+    const before = f.h.files.get(P)?.text
+    f.turn('hello')
+    await f.timers()
+    assert.equal(f.h.forks.length, 0, name)
+    assert.equal(f.h.files.get(P)?.text, before, name)
+  }
+})
+
+test('a fork that answers nothing, or not in the right shape, changes no row and is not asked again', async () => {
+  for (const [name, answer] of [['nothing', undefined], ['not json', 'sorry'], ['wrong shape', '{"add":[{"kind":"file","text":"x"}],"done":[]}'], ['half', '{"add":[],']] as const) {
+    resetCheck()
+    const f = setup()
+    f.file(P, list([row('t1', 'Merge PR 11')]))
+    f.h.answers.push(answer)
+    f.turn('hello')
+    await f.timers()
+    assert.equal(f.h.forks.length, 1, name)
+    assert.deepEqual(doc(f)?.items, [row('t1', 'Merge PR 11')], name)
+    assert.equal(doc(f)?.checked, undefined, name)
+    assert.equal(doc(f)?.late, undefined, name)
+    assert.deepEqual([doc(f)?.spend?.checks, doc(f)?.spend?.skips], [1, 1], name)
+  }
+})
+
+test('an answer with no change stamps the time and counts as a fork that changed no row; a fenced answer is read', async () => {
+  const f = setup()
+  f.file(P, list([row('t1', 'Merge PR 11')]))
+  f.h.answers.push(ans(), `\`\`\`json\n${ans(['Reload'])}\n\`\`\`\n`)
+  f.turn('one')
+  await f.timers()
+  assert.equal(doc(f)?.checked, f.h.now)
+  assert.deepEqual(doc(f)?.spend, { checks: 1, skips: 1, in: 6100, out: 200 })
+  f.turn('two')
+  await f.timers()
+  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Merge PR 11', 'Reload'])
+  assert.deepEqual(doc(f)?.spend, { checks: 2, skips: 1, in: 12200, out: 400 })
+})
+
+test('nothing to fork: no request was made, so nothing is counted or written', async () => {
+  const f = setup()
+  f.h.isForkable = false
+  f.turn('one')
+  await f.timers()
+  assert.equal(f.h.files.has(P), false)
+})
+
+test('after /clear the answer still lands in the chat it was asked in', async () => {
+  const f = setup()
+  f.h.answers.push(() => ((f.h.sid = NEW), leave(), ans(['Merge PR 11'])))
+  f.turn('one')
+  await f.timers()
+  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Merge PR 11'])
+  assert.equal(doc(f, NEW), undefined)
+})
+
+test('/clear ends the wait: the new chat is not forked before a turn of its own counts', async () => {
+  const f = setup()
+  f.turn('one')
+  leave()
+  assert.deepEqual(due(f), [])
+  f.turn('ping', { origin: PLUGIN })
+  await f.timers()
+  assert.equal(f.h.forks.length, 0)
+})
+
+test('/overview off typed while the fork runs wins: nothing lands', async () => {
+  const f = setup()
+  const off = list([], { off: true })
+  f.h.answers.push(() => (f.file(P, off), ans(['Merge PR 11'])))
+  f.turn('one')
+  await f.timers()
+  assert.equal(f.h.files.get(P)?.text, off)
+  assert.deepEqual(f.lands, [])
+})
+
+test('a row the agent changed while the fork ran wins over the answer', async () => {
+  const f = setup()
+  f.file(P, list([row('t1', 'Merge PR 11')]))
+  f.h.answers.push(async () => {
+    await useTool(f.$, { update: [{ id: 't1', text: 'Merge PR 11 after the review' }] })
+    return ans([], ['t1'])
+  })
+  f.turn('one')
+  await f.timers()
+  assert.deepEqual(doc(f)?.items.map(i => [i.text, i.done]), [['Merge PR 11 after the review', undefined]])
+})
+
+test('a row the fork wrote is masked and links no document, whatever it names', async () => {
+  const f = setup()
+  f.h.answers.push(JSON.stringify({ add: [{ kind: 'you', text: `Rotate sk-${'S3CRET'.repeat(5)}`, doc: '/etc/notes.md' }], done: [] }))
+  f.turn('one')
+  await f.timers()
+  assert.deepEqual(doc(f)?.items, [{ id: 't1', kind: 'you', text: 'Rotate [REDACTED]', at: f.h.now }])
+})
+
+test('the documents a row may link to: written by the main agent in this chat, with a write tool that did not fail', async () => {
+  const f = setup()
+  const write = (file_path: string, more: object = {}) => ({ tool: 'Write', input: { file_path }, ...more })
+  f.say('assistant', 'Writing.', [write('/w/plan.md'), { ...write('/w/a.html'), tool: 'Edit' }, write('/w/failed.md', { isError: true }), write('/w/run.sh'), { ...write('/w/read.md'), tool: 'Read' }])
+  assert.deepEqual(await docsWritten(f.$), ['/w/plan.md', '/w/a.html'])
 })
 
 test('why: each reason, as the list shows it', async () => {
@@ -112,444 +313,4 @@ test('why: each reason, as the list shows it', async () => {
   assert.equal(await why(f.$, SID, { ...d, off: true }), 'person')
   f.h.surfaces = ['terminal']
   assert.equal(await why(f.$, SID, d), 'surface')
-})
-
-test('it never sends for a chat that is off or not in VS Code', async () => {
-  for (const [why, set] of [
-    ['off', (f: F) => f.file(P, JSON.stringify({ v: 1, n: 0, items: [], off: true }))],
-    ['terminal', (f: F) => (f.h.surfaces = ['terminal'])],
-  ] as const) {
-    resetCheck()
-    const f = setup()
-    set(f)
-    f.h.answers.push(ans(['x']))
-    await f.turn('hello', 'hi')
-    assert.equal(f.h.prompts.length, 0, why)
-  }
-})
-
-test('off, a turn, on, a turn: nothing written while it was off is ever sent', async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first answer')
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u2' })
-  f.file(P, JSON.stringify({ v: 1, n: 0, items: [], off: true }))
-  await f.turn('my password is hunter2', 'written while off')
-  assert.equal(cursor(f), null)
-  f.file(P, JSON.stringify({ v: 1, n: 0, items: [], off: false }))
-  f.h.answers.push(ans())
-  await f.turn('back on', 'after on')
-  assert.equal(f.h.prompts.length, 2)
-  assert.doesNotMatch(f.h.prompts[1]!, /written while off|hunter2/)
-  assert.match(f.h.prompts[1]!, /<claude_wrote>\nafter on\n/)
-})
-
-test('not in VS Code, turns (an error one too), back in VS Code: nothing of that time is ever sent', async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first answer')
-  f.h.surfaces = ['terminal']
-  await f.turn('my password is hunter2', 'written while off')
-  assert.equal(cursor(f), null)
-  const before = f.h.files.get(P)?.text
-  await f.turn('secret plan', 'failed while off', { reason: 'error' })
-  assert.equal(f.h.files.get(P)?.text, before)
-  f.h.surfaces = ['vscode']
-  f.h.answers.push(ans())
-  await f.turn('back on', 'after on')
-  assert.equal(f.h.prompts.length, 2)
-  assert.doesNotMatch(f.h.prompts[1]!, /written while off|hunter2|secret plan|failed while off/)
-  assert.match(f.h.prompts[1]!, /<claude_wrote>\nafter on\n/)
-})
-
-test('/overview off typed while the model answers: nothing lands and the cursor stays dropped', async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  f.h.answers.push(async () => {
-    f.file(P, JSON.stringify({ v: 1, n: 0, items: [], off: true }))
-    await f.$.state.set({ key: 'cursor' }, null)
-    return ans(['Merge PR 11'])
-  })
-  await f.turn('two', 'Merge PR 11 when green.')
-  assert.deepEqual(doc(f)?.items, [])
-  assert.equal(cursor(f), null)
-  assert.deepEqual(f.lands, [{ sid: SID, added: [] }])
-})
-
-test('a failed check: one retry, then the list says so; the cursor stays and the next check reads it all', async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  f.h.answers.push('not json', undefined)
-  await f.turn('please do the thing', 'did part of the thing')
-  assert.equal(f.h.prompts.length, 3)
-  assert.equal(doc(f)?.late, 'check')
-  assert.deepEqual(f.lands.at(-1), { sid: SID, added: [] })
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u2' })
-  f.h.answers.push(ans(['Check the thing']))
-  await f.turn('and?', 'rest of the thing')
-  assert.match(f.h.prompts[3]!, /please do the thing/)
-  assert.match(f.h.prompts[3]!, /<person_also_wrote>\nand\?\n/)
-  assert.match(f.h.prompts[3]!, /did part of the thing[\s\S]*rest of the thing/)
-  assert.equal(doc(f)?.late, undefined)
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u6' })
-})
-
-test('an error turn marks the list as maybe out of date and sends nothing', async () => {
-  const f = setup()
-  await f.turn('x', 'y', { reason: 'error' })
-  assert.equal(f.h.prompts.length, 0)
-  assert.equal(doc(f)?.late, 'check')
-  assert.deepEqual(f.lands, [{ sid: SID, added: [] }])
-  const off = JSON.stringify({ v: 1, n: 0, items: [], off: true })
-  f.file(P, off)
-  await f.turn('x', 'y', { reason: 'error' })
-  assert.equal(f.h.files.get(P)?.text, off)
-})
-
-test('a late result lands in the chat it read, not in the one shown by then', async () => {
-  const f = setup()
-  f.h.answers.push(() => ((f.h.sid = 'sid-00000002'), ans(['Merge PR 11'])))
-  await f.turn('hi', 'Merge PR 11 when ready.')
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Merge PR 11'])
-  assert.equal(f.h.files.has(`${HOME}/.claude/overview/sid-00000002.json`), false)
-  assert.equal(cursor(f), undefined)
-  assert.deepEqual(f.lands, [{ sid: SID, added: ['t1'] }])
-})
-
-test("a chat changed before the check reads: it reads nothing of the new chat, only the turn's final answer, and lands in its own", async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  hear({ origin: PERSON, text: 'hi' })
-  f.say('assistant', 'Merge PR 11.')
-  await turnEnd(f.$, { reason: 'answer' }, 'Merge PR 11 when green.', f.landed)
-  f.h.sid = 'sid-00000002'
-  f.say('assistant', 'text of the new chat')
-  f.h.answers.push(ans(['Merge PR 11']))
-  await f.timers()
-  assert.match(f.h.prompts[1]!, /<claude_wrote>\nMerge PR 11 when green\.\n/)
-  assert.doesNotMatch(f.h.prompts[1]!, /new chat/)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Merge PR 11'])
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u2' })
-})
-
-test('a secret across the cut is masked whole before the cut, also in an item the model wrote', async () => {
-  const f = setup()
-  const key = `sk-${'S3CRET'.repeat(5)}`
-  const said = `${'a'.repeat(100)}${key}${'b'.repeat(11_990)}`
-  f.h.answers.push(ans([`Rotate ${key}`]))
-  await f.turn(`${'c'.repeat(1490)}${key}`, said)
-  assert.doesNotMatch(f.h.prompts[0]!, /S3CRET|sk-/)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Rotate [REDACTED]'])
-})
-
-test('a secret that only masking brings into the part that is sent is still masked whole', async () => {
-  const f = setup()
-  const key = (n: number) => `sk-${'S3CRET'.repeat(n)}`
-  f.h.answers.push(ans())
-  // 19,990 characters that mask down to a few, then a key across what was once cut before the mask.
-  await f.turn(`${key(3331)} ${key(5)}`, 'ok')
-  assert.doesNotMatch(f.h.prompts[0]!, /S3CRET|sk-/)
-})
-
-test('a deny is asked once more; a second one falls back to the final answer and a new cursor', async () => {
-  const f = setup()
-  f.h.answers.push(ans(), ans(), ans())
-  await f.turn('one', 'first')
-  f.h.denies = 1
-  f.say('assistant', 'between')
-  const t = f.h.now
-  await f.turn('two', 'second')
-  // Half a second, and the 1 ms after which a check starts.
-  assert.equal(f.h.now - t, 501)
-  assert.match(f.h.prompts[1]!, /<claude_wrote>\nbetween\n\nsecond\n/)
-  f.say('assistant', 'lost row')
-  f.h.denies = 2
-  await f.turn('three', 'third')
-  assert.match(f.h.prompts[2]!, /<claude_wrote>\nthird\n/)
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u8' })
-})
-
-test('quick replies: one check at a time, and those wanted meanwhile become one check that reads on from the cursor', async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  f.h.answers.push(async () => {
-    hear({ origin: PERSON, text: 'three' })
-    f.say('user', 'three')
-    f.say('assistant', 'third')
-    await turnEnd(f.$, { reason: 'answer' }, 'third', f.landed)
-    hear({ origin: PERSON, text: 'four' })
-    f.say('user', 'four')
-    f.say('assistant', 'fourth')
-    await turnEnd(f.$, { reason: 'answer' }, 'fourth', f.landed)
-    assert.equal(f.h.timers.length, 0)
-    return ans()
-  }, ans())
-  await f.turn('two', 'second')
-  assert.equal(f.h.prompts.length, 3)
-  assert.doesNotMatch(f.h.prompts[2]!, /second/)
-  assert.match(f.h.prompts[2]!, /<starting_message from="person">\nthree\n[\s\S]*<person_also_wrote>\nfour\n[\s\S]*third\n\nfourth/)
-})
-
-test('nothing new: no model call, but the cursor moves on, aged rows go and the time is stamped', async () => {
-  const f = setup()
-  f.h.answers.push(JSON.stringify({ add: [{ kind: 'note', text: 'PR 14 is open' }, { kind: 'wait', text: 'Waiting for CI' }], done: [] }))
-  await f.turn('one', 'first')
-  f.h.now += DAY_MS
-  f.say('assistant', '')
-  await turnEnd(f.$, { reason: 'answer' }, '', f.landed)
-  await f.timers()
-  assert.equal(f.h.prompts.length, 1)
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u3' })
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Waiting for CI'])
-  assert.equal(doc(f)?.checked, f.h.now)
-})
-
-const write = (file_path: string, more: object = {}) => ({ tool_use_id: 'x', tool: 'Write', input: { file_path }, ...more })
-
-const withDoc = (text: string, doc?: string, kind = 'you') => JSON.stringify({ add: [{ kind, text, doc }], done: [] })
-
-test('a document: offered by name when the main agent wrote it in this chat with a tool that did not fail, its text names it and it is there', async () => {
-  const f = setup()
-  const masked = `sk-${'S3CRET'.repeat(5)}.md`
-  for (const p of ['/w/old/plan.md', '/w/plan.md', '/w/a.html', '/w/notes.md', '/w/failed.md', '/w/run.sh', '/w/read.md', '/w/link.md', `/w/${masked}`]) f.file(p, 'x')
-  f.h.links.add('/w/link.md')
-  f.say('assistant', 'Writing.', [write('/w/old/plan.md'), write('/w/plan.md'), { ...write('/w/a.html'), tool: 'Edit' }, write('/w/notes.md'), write('/w/failed.md', { isError: true }), write('/w/run.sh'),
-    write('/w/gone.md'), write('/w/link.md'), write(`/w/${masked}`), { ...write('/w/read.md'), tool: 'Read' }])
-  f.h.answers.push(ans())
-  await f.turn('one', 'Nothing named.')
-  assert.doesNotMatch(f.h.prompts[0]!, /<documents>/)
-  f.h.answers.push(withDoc('Read the plan for the export fix', 'plan.md'))
-  await f.turn('two', `Please read plan.md and a.html; failed.md, run.sh, gone.md, link.md, read.md, other.md and ${masked} too.`)
-  assert.match(f.h.prompts[1]!, /<documents>\nplan\.md\na\.html\n<\/documents>/)
-  assert.deepEqual(doc(f)?.items.map(i => [i.text, i.doc]), [['Read the plan for the export fix', '/w/plan.md']])
-})
-
-test('a document whose name only ends another file\'s name in the text is not offered; after a folder, a quote or a bracket it is', async () => {
-  for (const [said, isOffered] of [['See data.md', false], ['See my-a.md', false], ['See x_a.md', false], ['See v1.a.md', false], ['See b+a.md', false], ['See /w/a.md', true], ['See `a.md`', true], ['See data.md and (a.md)', true], ['a.md', true]] as const) {
-    resetCheck()
-    const f = setup()
-    f.file('/w/a.md', 'x')
-    f.say('assistant', '', [write('/w/a.md')])
-    f.h.answers.push(ans())
-    await f.turn('one', said)
-    assert.equal(/<documents>/.test(f.h.prompts[0]!), isOffered, said)
-  }
-})
-
-test('a name the check was not offered, or one on a row that needs nobody, gives a row with no link', async () => {
-  for (const [name, kind] of [['notes.md', 'you'], ['/w/notes.md', 'you'], ['', 'you'], ['plan.md', 'note']] as const) {
-    resetCheck()
-    const f = setup()
-    for (const p of ['/w/plan.md', '/w/notes.md']) f.file(p, 'x')
-    f.say('assistant', '', [write('/w/plan.md'), write('/w/notes.md')])
-    f.h.answers.push(withDoc('Read it', name, kind))
-    await f.turn('one', 'See plan.md')
-    assert.deepEqual(doc(f)?.items, [{ id: 't1', kind, text: 'Read it', at: f.h.now }], name)
-  }
-})
-
-test('a check that reads its chat after another one is shown offers no document of the new chat', async () => {
-  const f = setup()
-  f.file('/w/plan.md', 'x')
-  hear({ origin: PERSON, text: 'hi' })
-  await turnEnd(f.$, { reason: 'answer' }, 'Read plan.md.', f.landed)
-  f.h.sid = 'sid-00000002'
-  f.say('assistant', '', [write('/w/plan.md')])
-  f.h.answers.push(withDoc('Read the plan', 'plan.md'))
-  await f.timers()
-  assert.doesNotMatch(f.h.prompts[0]!, /<documents>/)
-  assert.equal(doc(f)?.items[0]?.doc, undefined)
-})
-
-test('a turn where the agent kept the overview with its tool: no model call, counted as a skip; the next turn is checked again', async () => {
-  const f = setup()
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  hear({ origin: PERSON, text: 'plan it' })
-  toolUsed()
-  f.say('assistant', 'Wrote plan.md.')
-  await turnEnd(f.$, { reason: 'answer' }, 'Wrote plan.md.', f.landed)
-  await f.timers()
-  assert.equal(f.h.prompts.length, 1)
-  assert.deepEqual(doc(f)?.items, [])
-  assert.deepEqual(doc(f)?.spend, { checks: 1, skips: 1, in: 2000, out: 500 })
-  assert.deepEqual(cursor(f), { sid: SID, uuid: 'u3' })
-  f.h.answers.push(ans())
-  await f.turn('two', 'second')
-  assert.equal(f.h.prompts.length, 2)
-  assert.doesNotMatch(f.h.prompts[1]!, /plan it/)
-})
-
-test('a failed check counts the tokens of both tries', async () => {
-  const f = setup()
-  f.h.answers.push('not json', 'still not json')
-  await f.turn('one', 'first')
-  assert.deepEqual(doc(f)?.spend, { checks: 1, skips: 0, in: 4000, out: 1000 })
-  assert.equal(doc(f)?.late, 'check')
-})
-
-test('a turn the agent did not keep, read together with one it did, is still checked by the model', async () => {
-  const f = setup()
-  f.h.answers.push(async () => {
-    hear({ origin: PERSON, text: 'two' })
-    f.say('assistant', 'Reload the window, please.')
-    await turnEnd(f.$, { reason: 'answer' }, 'Reload the window, please.', f.landed)
-    toolUsed()
-    f.say('assistant', 'Kept.')
-    await turnEnd(f.$, { reason: 'answer' }, 'Kept.', f.landed)
-    return ans()
-  }, ans(['Reload the window']))
-  await f.turn('one', 'first')
-  assert.equal(f.h.prompts.length, 2)
-  assert.match(f.h.prompts[1]!, /Reload the window, please\./)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Reload the window'])
-})
-
-test('after a failed check, or one that was not saved, the next turn is read by the model even when the agent kept it', async () => {
-  for (const [name, spoil] of [['failed', (_: F) => undefined], ['unsaved', (f: F) => void f.h.unwritable.add(P)]] as const) {
-    resetCheck()
-    const f = setup()
-    f.h.answers.push(ans())
-    await f.turn('one', 'first')
-    spoil(f)
-    f.h.answers.push(...(name === 'failed' ? [undefined, undefined] : [ans()]))
-    await f.turn('two', 'unread text')
-    assert.deepEqual(cursor(f), { sid: SID, uuid: 'u2' }, name)
-    f.h.unwritable.clear()
-    const n = f.h.prompts.length
-    toolUsed()
-    f.h.answers.push(ans())
-    await f.turn('three', 'third')
-    assert.equal(f.h.prompts.length, n + 1, name)
-    assert.match(f.h.prompts.at(-1)!, /unread text[\s\S]*third/, name)
-    assert.match(f.h.prompts.at(-1)!, /<starting_message from="person">\ntwo\n/, name)
-  }
-})
-
-test("a check that fails outside the model call keeps the person's messages too: a file that cannot be read before or after it, a transcript that cannot be read", async () => {
-  const good = JSON.stringify({ v: 1, n: 0, items: [] })
-  for (const [name, spoil] of [
-    ['unreadable before', (f: F) => void f.file(P, 'not json')],
-    ['unreadable after', (f: F) => void f.h.answers.push(() => (f.file(P, 'not json'), ans()))],
-    ['no transcript', (f: F) => { const m = f.$.session.messages; f.$.session.messages = async () => { f.$.session.messages = m; throw new Error('gone') } }],
-  ] as const) {
-    resetCheck()
-    const f = setup()
-    f.file(P, good)
-    f.h.answers.push(ans())
-    await f.turn('one', 'first')
-    hear({ origin: PERSON, text: 'two' })
-    f.say('assistant', 'unread text')
-    await turnEnd(f.$, { reason: 'answer' }, 'unread text', f.landed)
-    spoil(f)
-    await f.timers()
-    if (name !== 'no transcript') f.file(P, good)
-    else assert.equal(doc(f)?.late, 'check')
-    const n = f.h.prompts.length
-    toolUsed()
-    f.h.answers.push(ans())
-    await f.turn('three', 'third')
-    assert.equal(f.h.prompts.length, n + 1, name)
-    assert.match(f.h.prompts.at(-1)!, /<starting_message from="person">\ntwo\n[\s\S]*<person_also_wrote>\nthree\n[\s\S]*unread text[\s\S]*third/, name)
-  }
-})
-
-test('a cursor that cannot be moved is still a check that landed: its rows are drawn and the next turn the agent kept calls no model', async () => {
-  const f = setup()
-  const set = f.$.state.set
-  f.$.state.set = async (...a: Parameters<typeof set>) => {
-    if (a[0].key === 'cursor') throw new Error('no')
-    return set(...a)
-  }
-  f.h.answers.push(ans(['Merge PR 11']))
-  await f.turn('one', 'first')
-  assert.deepEqual(f.lands, [{ sid: SID, added: ['t1'] }])
-  toolUsed()
-  await f.turn('two', 'second')
-  assert.equal(f.h.prompts.length, 1)
-})
-
-test('a result that cannot be drawn is still a check that landed: its messages are not sent again', async () => {
-  const f = setup()
-  f.h.answers.push(ans(), ans())
-  hear({ origin: PERSON, text: 'one' })
-  f.say('assistant', 'first')
-  await turnEnd(f.$, { reason: 'answer' }, 'first', async () => { throw new Error('not drawn') })
-  await f.timers()
-  await f.turn('two', 'second')
-  assert.doesNotMatch(f.h.prompts[1]!, /\none\n/)
-})
-
-test('an open row that holds a secret is masked again on its way to the model', async () => {
-  const f = setup()
-  f.file(P, JSON.stringify({ v: 1, n: 1, items: [{ id: 't1', kind: 'you', text: `Rotate sk-${'S3CRET'.repeat(5)}`, at: f.h.now }] }))
-  f.h.answers.push(ans())
-  await f.turn('one', 'first')
-  assert.match(f.h.prompts[0]!, /\) Rotate \[REDACTED\]\n/)
-})
-
-test('a check of the old chat that fails after /clear leaves the new chat alone: a turn the agent kept there calls no model', async () => {
-  const f = setup()
-  f.h.answers.push(() => ((f.h.sid = 'sid-00000002'), leave(), undefined), undefined)
-  await f.turn('one', 'first')
-  const n = f.h.prompts.length
-  toolUsed()
-  await f.turn('two', 'second')
-  assert.equal(f.h.prompts.length, n)
-})
-
-test('a turn that waits behind a running check is still checked for its own chat after /clear, and nothing of it reaches the new chat', async () => {
-  const f = setup()
-  const NEW = 'sid-00000002'
-  f.h.answers.push(async () => {
-    hear({ origin: PERSON, text: 'two' })
-    f.say('assistant', 'Reload the window, please.')
-    await turnEnd(f.$, { reason: 'answer' }, 'Reload the window, please.', f.landed)
-    f.h.sid = NEW
-    leave()
-    hear({ origin: PERSON, text: 'three' })
-    f.say('assistant', 'Merge it, please.')
-    await turnEnd(f.$, { reason: 'answer' }, 'Merge it, please.', f.landed)
-    return ans(['From the first'])
-  }, ans(['Reload the window']), ans(['Merge it']))
-  await f.turn('one', 'first')
-  assert.equal(f.h.prompts.length, 3)
-  assert.match(f.h.prompts[1]!, /from="person">\ntwo\n[\s\S]*<claude_wrote>\nReload the window, please\.\n/)
-  assert.doesNotMatch(f.h.prompts[1]!, /three|Merge it/)
-  assert.match(f.h.prompts[2]!, /from="person">\nthree\n[\s\S]*Merge it, please\./)
-  assert.doesNotMatch(f.h.prompts[2]!, /\ntwo\n|Reload the window/)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['From the first', 'Reload the window'])
-  assert.deepEqual(parseDoc(f.h.files.get(P.replace(SID, NEW))?.text ?? '')?.items.map(i => i.text), ['Merge it'])
-})
-
-test('a turn whose check has not started yet is still read by the model when /clear comes first', async () => {
-  const f = setup()
-  f.h.answers.push(ans(['Reload the window']))
-  hear({ origin: PERSON, text: 'one' })
-  f.say('assistant', 'Reload the window, please.')
-  await turnEnd(f.$, { reason: 'answer' }, 'Reload the window, please.', f.landed)
-  f.h.sid = 'sid-00000002'
-  leave()
-  await f.timers()
-  assert.match(f.h.prompts[0] ?? '', /from="person">\none\n/)
-  assert.deepEqual(doc(f)?.items.map(i => i.text), ['Reload the window'])
-})
-
-test('a turn that waits behind a running check is never sent once sending was dropped', async () => {
-  const f = setup()
-  f.h.answers.push(async () => {
-    hear({ origin: PERSON, text: 'two' })
-    f.say('assistant', 'second')
-    await turnEnd(f.$, { reason: 'answer' }, 'second', f.landed)
-    f.h.sid = 'sid-00000002'
-    leave()
-    await drop(f.$)
-    return ans()
-  }, ans(['never']))
-  await f.turn('one', 'first')
-  assert.equal(f.h.prompts.length, 1)
 })

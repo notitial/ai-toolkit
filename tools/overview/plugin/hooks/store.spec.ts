@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { fake, HOME, T0 } from '../test/fake.ts'
 import type { Doc } from './rules.ts'
 import { apply, empty, isPath, parseDoc } from './rules.ts'
-import { FILE_MAX, getCursor, getSeat, isFile, isSid, patchFx, readDoc, SEAT0, setCursor, overviewDir, update } from './store.ts'
+import { FILE_MAX, getSeat, isFile, isSid, patchFx, readDoc, SEAT0, overviewDir, update } from './store.ts'
 
 const P = `${HOME}/.claude/overview/sid-00000001.json`
 const adding = (text: string) => (d: Doc) => apply(d, { add: [{ kind: 'you', text }], done: [] }, T0).doc
@@ -123,12 +123,9 @@ test('a plain path: absolute, plain names, no dot folders; a file only when one 
   assert.equal(await isFile($, '/w/link.md'), false)
 })
 
-test('state: a patch lands over a write in between; the cursor lasts with the transcript', async () => {
+test('state: a patch lands over a write in between', async () => {
   const { $, h } = fake()
   assert.deepEqual(await getSeat($), SEAT0)
   await Promise.all([patchFx($, x => ({ ...x, t1: { kind: 'tick', at: 1 } })), patchFx($, x => ({ ...x, t2: { kind: 'glow', at: 1, step: 0 } }))])
   assert.deepEqual(h.state.get('fx')?.value, { t1: { kind: 'tick', at: 1 }, t2: { kind: 'glow', at: 1, step: 0 } })
-  assert.equal(await getCursor($), null)
-  await setCursor($, { sid: 'sid-00000001', uuid: 'u1' })
-  assert.deepEqual(h.state.get('cursor'), { value: { sid: 'sid-00000001', uuid: 'u1' }, version: h.version, lasts: 'transcript' })
 })

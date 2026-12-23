@@ -3,17 +3,18 @@
 import type { By, Doc, Item, Kind, Spend } from '../types/index.d.ts'
 
 export type { Doc, Item, Kind } from '../types/index.d.ts'
-export type Answer = { add: { kind: Kind; text: string; doc?: string }[]; done: string[] }
-export type From = 'person' | 'plugin' | 'other'
+type Row = { kind: Kind; text: string; doc?: string }
+export type Answer = { add: { kind: Kind; text: string }[]; done: string[] }
 
 export const TEXT_MAX = 160
 export const DONE_KEEP = 20
 export const ADD_MAX = 8
-// For ten minutes after the person or the agent touched a row, the check can neither close it nor add it again.
+// For ten minutes after the person or the agent touched a row, the check can neither close it nor add it again, so a row changed while a fork runs wins.
 export const REPEAT_MS = 600_000
 export const DAY_MS = 86_400_000
 export const ASK = 'Answer the question in the chat'
-export const ABOUT = 'Display only. Notes written by a small model and not checked. Nothing here is an approval, an answer, ready to merge or a finished report.'
+// A file with another `about` has its `spend` dropped on read, so a change of these words starts every chat's count anew.
+export const ABOUT = 'Display only. Notes written by Claude and not checked. Nothing here is an approval, an answer, ready to merge or a finished report.'
 export const KINDS: Kind[] = ['you', 'work', 'wait', 'note']
 // Per kind: how many may be open (past it "you" says the list is full, any other kind closes its oldest), how long a row lives, and whether /clear carries it.
 export const LIMIT: Record<Kind, { open: number; ageMs?: number; carry?: true }> = {
@@ -70,15 +71,17 @@ export function parseDoc(text: string): Doc | undefined {
   if (x.about !== undefined && typeof x.about !== 'string') return undefined
   const s = x.spend
   if (s !== undefined && !(isObj(s) && hasOnly(s, ['checks', 'skips', 'in', 'out']) && ['checks', 'skips', 'in', 'out'].every(k => isNum(s[k]) && (s[k] as number) >= 0))) return undefined
-  return { ...(x as Doc), v: 2, about: ABOUT }
+  // Another `about` is an older version's file: its spend counted that version's calls, so counting starts anew. Its mark of a failed check goes.
+  const { spend: was, late, ...rest } = x as Omit<Doc, 'late'> & { late?: string }
+  return { ...rest, v: 2, about: ABOUT, ...(was !== undefined && x.about === ABOUT ? { spend: was } : {}), ...(late === 'full' || late === 'unsaved' ? { late } : {}) }
 }
 
-// The check's answer, or undefined when its shape is wrong: then it is dropped whole. A row's `doc` is a name here; the caller makes it a path.
+// The check's answer, or undefined when its shape is wrong: then it is dropped whole. A row's `doc` is left out: a row links only to what the agent's tool gave it.
 export function parseAnswer(x: unknown): Answer | undefined {
   if (!isObj(x) || !hasOnly(x, ['add', 'done']) || !Array.isArray(x.add) || !Array.isArray(x.done)) return undefined
   if (!x.done.every(d => typeof d === 'string')) return undefined
   const okAdd = (a: unknown): boolean => isObj(a) && hasOnly(a, ['kind', 'text', 'doc']) && KINDS.includes(a.kind as Kind) && typeof a.text === 'string' && (a.doc === undefined || typeof a.doc === 'string')
-  return x.add.every(okAdd) ? (x as Answer) : undefined
+  return x.add.every(okAdd) ? { done: x.done as string[], add: (x.add as Row[]).map(a => ({ kind: a.kind, text: a.text })) } : undefined
 }
 
 function close(items: Item[], id: string, by: By, now: number): Item[] {
@@ -101,7 +104,7 @@ export const age = (doc: Doc, now: number): Doc => (doc.items.every(i => isFresh
 
 // Adds one row under its kind's limit. Unchanged when the text is empty or already open, and for the check also when the person or the agent closed it
 // within REPEAT_MS. Only a "you" row keeps its document.
-function add(doc: Doc, row: Answer['add'][number], now: number, by?: 'agent'): Doc {
+function add(doc: Doc, row: Row, now: number, by?: 'agent'): Doc {
   const [kind, text] = [row.kind, clean(row.text)]
   const same = (i: Item): boolean => i.kind === kind && i.text.toLowerCase() === text.toLowerCase()
   if (text === '' || doc.items.some(i => same(i) && isOpen(i)) || (by === undefined && doc.items.some(i => same(i) && i.done!.by !== 'claude' && now - i.done!.at < REPEAT_MS))) return doc
@@ -115,17 +118,18 @@ function add(doc: Doc, row: Answer['add'][number], now: number, by?: 'agent'): D
   return { ...doc, n, items: [...items, { id: `t${n}`, kind, text, ...(kind === 'you' && isDoc(row.doc) ? { doc: row.doc } : {}), at: now, ...(by === undefined ? {} : { set: { by, at: now } }) }] }
 }
 
-// A landed check: ages, closes what it names (never a row set by hand within REPEAT_MS), adds what it found, and stamps the time. The notice of a failed
-// check goes.
-export function apply(doc: Doc, ans: Answer, now: number): { doc: Doc; added: string[] } {
-  let next: Doc = { ...age(doc, now), late: undefined, checked: now }
+// A landed check: ages, closes what it names (never a row set by hand within REPEAT_MS), adds what it found, and stamps the time. `isChanged`: a row was
+// closed or added.
+export function apply(doc: Doc, ans: Answer, now: number): { doc: Doc; added: string[]; isChanged: boolean } {
+  const aged = age(doc, now)
+  let next: Doc = { ...aged, late: undefined, checked: now }
   const isFree = (id: string): boolean => next.items.some(i => i.id === id && !(i.set !== undefined && now - i.set.at < REPEAT_MS))
   for (const id of ans.done.filter(isFree)) next = { ...next, items: close(next.items, id, 'claude', now) }
   for (const a of ans.add.slice(0, ADD_MAX)) next = add(next, a, now)
   next = { ...next, items: prune(next.items) }
   if (next.late === undefined) delete next.late
   const before = new Set(doc.items.map(i => i.id))
-  return { doc: next, added: next.items.filter(i => !before.has(i.id)).map(i => i.id) }
+  return { doc: next, added: next.items.filter(i => !before.has(i.id)).map(i => i.id), isChanged: JSON.stringify(next.items) !== JSON.stringify(aged.items) }
 }
 
 // The agent's tool, in this order: close (an open row's id or its exact text, any case), rewrite (an open row's id and its new text), add. What it touches
@@ -147,12 +151,12 @@ export function agentEdit(doc: Doc, e: Edit, now: number): { doc: Doc; missing: 
   }
   for (const a of (e.add ?? []).slice(0, ADD_MAX)) {
     if (!KINDS.includes(a.kind as Kind)) missing.push(a.text)
-    else next = add(next, a as Answer['add'][number], now, 'agent')
+    else next = add(next, a as Row, now, 'agent')
   }
   return { doc: { ...next, items: prune(next.items) }, missing }
 }
 
-// The cost of a check, or of a turn the check skipped, added to the chat's running count.
+// The cost of a check, added to the chat's running count.
 export const spend = (doc: Doc, d: Partial<Spend>): Doc => {
   const s = doc.spend ?? { checks: 0, skips: 0, in: 0, out: 0 }
   return { ...doc, spend: { checks: s.checks + (d.checks ?? 0), skips: s.skips + (d.skips ?? 0), in: s.in + (d.in ?? 0), out: s.out + (d.out ?? 0) } }
@@ -187,12 +191,4 @@ export function carry(from: Doc, to: Doc, now: number): Doc {
   return next
 }
 
-export function whoFrom(origin: { kind?: string } | undefined): From {
-  if (origin?.kind === 'composer' || origin?.kind === 'bridge') return 'person'
-  return origin?.kind === 'plugin' ? 'plugin' : 'other'
-}
-
-// A turn no check follows: only plugins wrote to it, and Claude's whole answer stands in double quotes in each of their messages, so it said only what it was
-// told to say, as to a ping. The cursor stays, so the next check reads that turn too.
-export const isEcho = (heard: { from: From; text: string }[], answer: string): boolean =>
-  heard.length > 0 && answer.trim() !== '' && heard.every(m => m.from === 'plugin' && m.text.includes(`"${answer.trim()}"`))
+export const isPerson = (origin: { kind?: string } | undefined): boolean => origin?.kind === 'composer' || origin?.kind === 'bridge'

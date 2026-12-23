@@ -24,8 +24,10 @@ export function fake(o: { env?: Record<string, string> } = {}) {
     sid: 'sid-00000001',
     surfaces: ['vscode'] as string[],
     rows: [] as { role: 'user' | 'assistant'; text: string; uuid: string; toolUses?: unknown[] }[],
-    // How many of the next `after` reads are denied.
-    denies: 0,
+    // The prompt cache: warm, cold, or (undefined) no response yet. `isForkable` false: the engine has nothing to fork.
+    isWarm: true as boolean | undefined,
+    isForkable: true,
+    forks: [] as { prompt: string; effort?: string }[],
     // The model's next answers: a text, a function that answers one, or nothing (not answered).
     answers: [] as (string | (() => string | undefined | Promise<string | undefined>) | undefined)[],
     prompts: [] as string[],
@@ -59,7 +61,11 @@ export function fake(o: { env?: Record<string, string> } = {}) {
         h.now += ms
         await yieldNow()
       },
-      after: (ms: number, f: () => Promise<unknown>) => void h.timers.push({ at: h.now + ms, f }),
+      after: (ms: number, f: () => Promise<unknown>) => {
+        const t = { at: h.now + ms, f }
+        h.timers.push(t)
+        return { cancel: () => void (h.timers = h.timers.filter(x => x !== t)) }
+      },
     },
     session: {
       id: async () => h.sid,
@@ -69,13 +75,11 @@ export function fake(o: { env?: Record<string, string> } = {}) {
         if (t.length > 100_000) throw new Error('too long')
         return t.replace(/sk-[A-Za-z0-9]{20,}/g, '[REDACTED]')
       },
-      messages: async (a: { after?: string; last?: number }) => {
+      messages: async (a: { last: number }) => {
         await yieldNow()
-        if (a.last !== undefined) return h.rows.slice(-a.last)
-        const at = h.rows.findIndex(r => r.uuid === a.after)
-        if (h.denies > 0 || at < 0) return (h.denies = Math.max(0, h.denies - 1)), { deny: 'not readable' }
-        return h.rows.slice(at + 1)
+        return h.rows.slice(-a.last)
       },
+      usage: async () => ({ ...(h.isWarm === undefined ? {} : { promptCache: { isWarm: h.isWarm } }) }),
     },
     ui: {
       panes: async () => h.panes,
@@ -95,10 +99,13 @@ export function fake(o: { env?: Record<string, string> } = {}) {
       submit: async (a: { text: string }) => (h.submitted.push(a), h.submits.shift()?.() ?? { text: a.text }),
     },
     model: {
-      complete: async (r: { prompt: string }) => {
+      fork: async (r: { prompt: string; effort?: string }) => {
+        if (!h.isForkable) return { isAnswered: false, reason: 'nothing-to-fork' }
+        h.forks.push(r)
         h.prompts.push(r.prompt)
+        const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000, cache_creation_input_tokens: 100 }
         const a = h.answers.shift()
-        return a === undefined ? { isAnswered: false } : { isAnswered: true, text: typeof a === 'string' ? a : await a(), usage: { input_tokens: 2000, output_tokens: 500 } }
+        return a === undefined ? { isAnswered: false, reason: 'empty-reply', usage } : { isAnswered: true, text: typeof a === 'string' ? a : await a(), usage }
       },
     },
     fs: {

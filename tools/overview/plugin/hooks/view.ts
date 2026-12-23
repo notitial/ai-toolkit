@@ -2,8 +2,8 @@
 // the agent's tool, /overview, and the copy after /clear.
 import type { Fx, Reload } from '../types/index.d.ts'
 import type { Doc, Edit, Item } from './rules.ts'
-import { agentEdit, carry, empty, isDoc, isFresh, markTold, owed, tick, whoFrom } from './rules.ts'
-import { docsWritten, drop, hear, idle, leave, REDACT_MAX, toolUsed, why } from './check.ts'
+import { agentEdit, carry, empty, isDoc, isFresh, isPerson, markTold, owed, tick } from './rules.ts'
+import { docsWritten, heard as hear, idle, leave, REDACT_MAX, toolUsed, why } from './check.ts'
 import { getFx, getReload, getView, isFile, isSid, patchFx, patchSeat, readDoc, setReload, setView, overviewDir, takeReload, update } from './store.ts'
 import { clicked, COMMAND, data, RELOAD, SCREEN, TOOL, WHY } from './texts.ts'
 
@@ -24,7 +24,7 @@ async function fileOf($: any, sid: string | undefined): Promise<string | undefin
   return d === undefined || !isSid(sid) ? undefined : `${d}/${sid}.json`
 }
 
-// session.end: what was heard belongs to the chat that ended; after a /clear the next sync brings its on or off and its open rows along. Right after a plugin
+// session.end: the wait belongs to the chat that ended; after a /clear the next sync brings its on or off and its open rows along. Right after a plugin
 // reload only the kept view knows which chat that was.
 export async function ended($: any, reason: string): Promise<void> {
   leave()
@@ -51,7 +51,7 @@ export async function sync($: any): Promise<void> {
 
 // After a /clear the old chat's on or off comes to the new chat at once, before the new chat's first check (off when the old file cannot be read: it may have
 // said so); its open rows of the kinds that carry come once a
-// check still reading the old chat has landed.
+// check still under way for the old chat has landed.
 async function bring($: any, old: string | undefined, sid: string): Promise<void> {
   const [from, to] = [await fileOf($, old), await fileOf($, sid)]
   if (from === undefined || to === undefined) return
@@ -76,11 +76,10 @@ export async function change($: any, f: (d: Doc, now: number) => Doc, sid?: stri
   if (v.sid === s) await setView($, r === 'unreadable' ? { sid: v.sid, doc: empty(), why: 'unreadable' } : { ...v, doc: r.doc })
 }
 
-// prompt.submit: every message but a slash command is heard for the check while this chat may send, so what is written while it may not is never sent.
+// prompt.submit: who sent the message tells whether its turn counts; the sync brings a cleared chat's rows along.
 export async function heard($: any, e: any): Promise<void> {
+  hear(e)
   await sync($)
-  if ((await getView($))?.why !== undefined) await drop($)
-  else if (e.command === undefined) hear(e)
 }
 
 // A row settled or reopened in chat `of` (the shown one when not given): CLICK_MS after the last one, what the agent is owed goes to it as one message
@@ -140,7 +139,7 @@ const isText = (x: unknown): boolean => isStr(x) && x.length <= REDACT_MAX
 
 // The agent's overview tool, for the chat's own agent on the shown chat's file only. Every text is masked first; a document that
 // Claude did not write in this chat, or on a row that is no "you" row, is left out and named in the answer, which lists the open rows. Only a call that
-// changed something counts as keeping the overview, or any call in the turn of a reload, which asks for just that look.
+// changed something counts as keeping the overview, or any call in the turn of a reload, which asks for just that look: then the time of the check is stamped.
 export async function useTool($: any, e: any): Promise<{ result: string } | { deny: string }> {
   if (e.agentId !== undefined) return { deny: TOOL.subagent }
   const close: unknown = e.close
@@ -159,14 +158,15 @@ export async function useTool($: any, e: any): Promise<{ result: string } | { de
     }))
   const edit: Edit = { add: await ready(e.add), update: await ready(e.update), close: (close as string[] | undefined) ?? [] }
   const now = await $.clock.now()
-  let [missing, isChanged]: [string[], boolean] = [[], false]
+  const isReloadTurn = (await getReload($))?.turnId !== undefined
+  let [missing, isLook]: [string[], boolean] = [[], false]
   const r = await update($, p, d => {
     const x = agentEdit(d, edit, now)
-    ;[missing, isChanged] = [x.missing, JSON.stringify(x.doc) !== JSON.stringify(agentEdit(d, {}, now).doc)]
-    return x.doc
+    ;[missing, isLook] = [x.missing, isReloadTurn || JSON.stringify(x.doc) !== JSON.stringify(agentEdit(d, {}, now).doc)]
+    return isLook ? { ...x.doc, checked: now } : x.doc
   })
   if (r === 'unreadable' || !r.isSaved) return { deny: r === 'unreadable' ? SCREEN.unreadable : SCREEN.late.unsaved }
-  if (isChanged || (await getReload($))?.turnId !== undefined) toolUsed()
+  if (isLook) toolUsed()
   await setView($, { ...v, doc: r.doc })
   return { result: TOOL.answer(r.doc.items.filter(i => i.done === undefined && isFresh(i, now)), missing, refused) }
 }
@@ -188,10 +188,9 @@ function asText(d: Doc, now: number): string {
   return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].map(data).join('\n').replaceAll('](', '] (') || SCREEN.nothing
 }
 
-// /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; off drops what the check
-// remembers before it is written and again after, so a check that read the file before it was sends nothing, and closes the pane.
+// /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; off closes the pane.
 export async function overview($: any, origin: unknown, args: string): Promise<string> {
-  if (whoFrom(origin as any) !== 'person') return COMMAND.notPerson
+  if (!isPerson(origin as any)) return COMMAND.notPerson
   await sync($)
   const v = (await getView($))!
   const arg = args.trim()
@@ -199,9 +198,8 @@ export async function overview($: any, origin: unknown, args: string): Promise<s
   if (arg !== 'on' && arg !== 'off') return COMMAND.usage
   const p = await fileOf($, v.sid)
   if (p === undefined) return WHY.badId
-  if (arg === 'off') await drop($).catch(() => undefined)
   const r = await update($, p, d => ({ ...d, off: arg === 'off' }), arg === 'on')
-  if (arg === 'off') await Promise.all([hide($), drop($)])
+  if (arg === 'off') await hide($)
   await sync($)
   return r === 'unreadable' ? SCREEN.unreadable : !r.isSaved ? COMMAND.unsaved[arg] : arg === 'on' ? COMMAND.on : COMMAND.off
 }
