@@ -44,9 +44,12 @@ export async function sync($: any): Promise<void> {
   const ticks = stale.filter(([, f]) => f.kind === 'tick' && f.sid === sid).map(([id]) => id)
   const doc = p === undefined ? empty() : ticks.length > 0 ? await update($, p, d => ticks.reduce((x, id) => tick(x, id, now), d)).then(r => (r === 'unreadable' ? undefined : r.doc)) : (await readDoc($, p)).doc
   const panes: { id: string }[] = await $.ui.panes().catch(() => [])
-  await patchSeat($, s => ({ ...s, isUp: panes.some(x => x.id === PANE) }))
+  const isUp = panes.some(x => x.id === PANE)
+  await patchSeat($, s => ({ ...s, isUp }))
   const w = doc === undefined ? 'unreadable' : p === undefined ? 'badId' : await why($, sid, doc)
   await setView($, { sid, doc: doc ?? empty(), ...(w === undefined ? {} : { why: w }) })
+  // A chat switched off has no pane. Closed only after setView: closing redraws the line above the prompt box, which would open it again from a view not yet off.
+  if (w === 'person' && isUp) await hide($)
 }
 
 // After a /clear the old chat's on or off comes to the new chat at once, before the new chat's first check (off when the old file cannot be read: it may have
@@ -188,7 +191,7 @@ function asText(d: Doc, now: number): string {
   return [...open(d, 'you', now).map(i => `○ ${i.text}${i.doc === undefined ? '' : ` (${i.doc})`}`), ...sections].map(data).join('\n').replaceAll('](', '] (') || SCREEN.nothing
 }
 
-// /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; off closes the pane.
+// /overview: the overview or why it is off; /overview on|off, from the person only. On replaces a file that cannot be read; after off, the sync closes the pane.
 export async function overview($: any, origin: unknown, args: string): Promise<string> {
   if (!isPerson(origin as any)) return COMMAND.notPerson
   await sync($)
@@ -199,7 +202,6 @@ export async function overview($: any, origin: unknown, args: string): Promise<s
   const p = await fileOf($, v.sid)
   if (p === undefined) return WHY.badId
   const r = await update($, p, d => ({ ...d, off: arg === 'off' }), arg === 'on')
-  if (arg === 'off') await hide($)
   await sync($)
   return r === 'unreadable' ? SCREEN.unreadable : !r.isSaved ? COMMAND.unsaved[arg] : arg === 'on' ? COMMAND.on : COMMAND.off
 }

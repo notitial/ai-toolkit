@@ -43,6 +43,21 @@ test('/overview: the list, on and off, from the person only', async () => {
   assert.equal((await getView(f.$))?.why, undefined)
 })
 
+test('an open pane is closed once the view says the chat is off, and stays for a file that cannot be read', async () => {
+  const f = fake()
+  f.file(P(), 'not json')
+  f.h.panes = [{ id: 'overview' }]
+  await sync(f.$)
+  assert.deepEqual(f.h.panes, [{ id: 'overview' }])
+  f.file(P(), list([], { off: true }))
+  let whyAtClose: string | undefined
+  const close = f.$.ui.close
+  f.$.ui.close = async () => ((whyAtClose = (await getView(f.$))?.why), close())
+  await sync(f.$)
+  assert.deepEqual(f.h.panes, [])
+  assert.equal(whyAtClose, 'person')
+})
+
 test('/overview prints every section that has rows, without aged ones', async () => {
   const f = fake()
   f.file(P(), list([item('t1', 'Merge PR 11'), { ...item('t2', 'Waiting for CI'), kind: 'wait' }, { ...item('t3', 'Old update'), kind: 'note', at: T0 - 86_400_000 },

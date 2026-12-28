@@ -189,6 +189,23 @@ test('off: the list says why and draws no line', async ($, on) => {
   await ui.unmount()
 })
 
+test('a chat switched off from outside: the next message closes the open pane, which stays shut until /overview on', async ($, on) => {
+  const { clock, w, put } = world(on)
+  const wide = await $.ui.mount(above(true))
+  await clock.advance(1)
+  await clock.advance(1)
+  expect(w.panes.length).toBe(1)
+  put(FILE, JSON.stringify({ v: 2, n: 0, items: [], off: true }))
+  await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' } } as any)
+  await clock.advance(5)
+  expect(w.panes).toEqual([])
+  expect(w.opened).toBe(1)
+  await $.command.run({ command: 'overview', args: 'on', origin: { kind: 'composer' } } as any)
+  await clock.advance(5)
+  expect(w.panes.length).toBe(1)
+  await wide.unmount()
+})
+
 test('wide: the list opens by itself and no line; narrow: it closes and the line shows; never both', async ($, on) => {
   const { clock, w } = world(on)
   const wide = await $.ui.mount(above(true))
