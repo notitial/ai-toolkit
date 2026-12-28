@@ -34,7 +34,7 @@ Read the full plan, then **verify every claim it makes about existing code** —
 
 - Assume the plan's author understood the goal. Look for what they assumed without checking and what state they forgot.
 - For each step ask: what does this depend on that might not be true or not be ready? What input or state breaks it?
-- A plan that looks airtight is suspect — name the assumptions you verified and the states you checked.
+- A sound plan is a valid result. Either way, name the assumptions you verified and the states you checked.
 - Every finding needs the plan section it applies to, the evidence (file:line or "no evidence found"), and a concrete revision.
 
 ## Execution Policy
