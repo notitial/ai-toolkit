@@ -42,7 +42,7 @@ One file per chat: `~/.claude/overview/<session id>.json` (the folder is `OVERVI
 - `done`: who closed the row and when: `you` (the person), `claude` (a fork) or `agent` (the chat's agent). `dismissed` is the person too: older files have it, and it is no longer written. `known`: what the chat's agent was told about it.
 - `checked`: when a fork's answer last landed, or the agent last changed rows or looked at them after a reload.
 - `spend`: the forks of this chat: `checks` forks run, `skips` those that changed no row, `in` all their input tokens (cache reads included), `out` their output tokens. A file an older version wrote starts from zero.
-- `late`: a notice. `off`: the chat's on or off; absent while nobody has chosen.
+- `late`: a notice. `off`: the chat's on or off; absent until something sets it.
 
 ## Reading it
 
@@ -63,6 +63,6 @@ A tool that opens chats the person rarely looks at may switch the overview off f
 
 The overview reads the file again on every message, so no check runs from the next one on. A file written before the chat is first shown also keeps the pane from opening. A pane already open closes at the chat's next message or the end of its turn, not when the file is written.
 
-- `off` absent means nobody has chosen; `true` or `false` means somebody has. Write it only when it is absent, and keep every other field of a file that exists.
+- `off` present, `true` or `false`, is already set: by the person, by a tool, or by the plugin, which sets `true` after a `/clear` when it cannot read the old chat's file. Write it only when it is absent, and keep every other field of a file that exists.
 - The person's `/overview on` writes `false` and wins. A `/clear` carries the choice over to the new chat. A chat started in another way has a new session id, so the tool that starts it carries the choice over itself.
 - Write the file readable by the person alone (mode 600), as the plugin's files are.
