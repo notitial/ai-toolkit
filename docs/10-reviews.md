@@ -126,7 +126,7 @@ The self-review pattern earlier in this document is useful for catching mechanic
 
 | Failure mode | Symptom | Mitigation |
 |---|---|---|
-| **Sycophancy** | Reviewer defers to the generator, softens findings, agrees without analysis | Explicit anti-sycophancy framing: "Assume issues exist. Your job is to find them, not to confirm correctness." Session separation — never run generation and review in the same context. |
+| **Sycophancy** | Reviewer defers to the generator, softens findings, agrees without analysis | Explicit anti-sycophancy framing: "Look for real problems and check each one against the code. Your job is not to confirm correctness." Session separation — never run generation and review in the same context. |
 | **Confirmation bias** | Framing code as "bug-free" or "reviewed" drops defect detection 16–93% | Strip commit messages, PR descriptions, and author assertions before presenting code to the reviewer. Metadata redaction restores most of the lost detection. |
 | **Critique collapse** | Generator accepts all criticism blindly, introducing regressions to appease the reviewer | Require the generator to rebut each finding before conceding. Route findings through a moderator/gatekeeper agent that filters and deduplicates (see Gatekeeper Pattern above). |
 | **Trivial-issue crowding** | Reviewer front-loads naming/formatting observations and misses deep bugs | Force correctness-first ordering in the reviewer's report format: correctness → error handling → performance → security → maintainability → testing gaps. Exclude style unless it masks a bug. |
