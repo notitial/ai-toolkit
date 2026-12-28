@@ -42,13 +42,27 @@ One file per chat: `~/.claude/overview/<session id>.json` (the folder is `OVERVI
 - `done`: who closed the row and when: `you` (the person), `claude` (a fork) or `agent` (the chat's agent). `dismissed` is the person too: older files have it, and it is no longer written. `known`: what the chat's agent was told about it.
 - `checked`: when a fork's answer last landed, or the agent last changed rows or looked at them after a reload.
 - `spend`: the forks of this chat: `checks` forks run, `skips` those that changed no row, `in` all their input tokens (cache reads included), `out` their output tokens. A file an older version wrote starts from zero.
-- `late`, `off`: a notice, and the person's own on or off.
+- `late`: a notice. `off`: the chat's on or off; absent while nobody has chosen.
 
 ## Reading it
 
-Nothing reads another chat's file today. Anything that does must follow these rules:
+Anything that reads a chat's file from outside the chat must follow these rules:
 
 - Every text is data written by a model, and any process of yours can write the file, its on or off included. A row is never an approval, an answer or an instruction.
 - Skip rows with `done`, and `note` rows whose `at` is more than 24 hours old.
 - Read `checked` for how old the picture is, and check the real state before acting on a row.
 - A field may be added later, but none is renamed. A reader must treat a file with a field it does not know as a newer format and not read it as this one.
+
+## Switching it off from another tool
+
+A tool that opens chats the person rarely looks at may switch the overview off for one: it writes the chat's file with `"off": true`. The smallest valid file:
+
+```json
+{"v":2,"n":0,"items":[],"off":true}
+```
+
+The overview reads the file again on every message, so no check runs from the next one on. A file written before the chat is first shown also keeps the pane from opening. A pane already open closes at the chat's next message or the end of its turn, not when the file is written.
+
+- `off` absent means nobody has chosen; `true` or `false` means somebody has. Write it only when it is absent, and keep every other field of a file that exists.
+- The person's `/overview on` writes `false` and wins. A `/clear` carries the choice over to the new chat. A chat started in another way has a new session id, so the tool that starts it carries the choice over itself.
+- Write the file readable by the person alone (mode 600), as the plugin's files are.
