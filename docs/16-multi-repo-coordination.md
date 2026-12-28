@@ -115,9 +115,8 @@ Create a lightweight **non-git** workspace folder that coordinates the repos:
   section), `handoff/<role>-status.md`, `review/<date>-<HHMM>-<short-sha>-findings.md`.
 - An optional launch script that passes `--add-dir` for the CLAUDE.md-auto-load case.
 
-Operationalize it with the orchestrator skills ([04-skills-and-commands.md](04-skills-and-commands.md)):
-scaffold a ticket workspace, hand off bounded sub-tasks, gate merges through a reviewer
-slate, and index the workspace on resume.
+Operationalize it by handing off bounded sub-tasks with the [handover](../skills/handover/SKILL.md)
+skill and gating merges through a reviewer slate.
 
 ## Case Study
 

@@ -53,6 +53,6 @@ Design principles applied:
   independent automated review. The README install table is the current roster.
 - Amended 2026-11-02: the roster has grown past the three agents above, each still read-only: `plan-reviewer`
   (Sonnet) checks a plan before code is written, `payments-reviewer` (Opus) reviews in-app purchase and billing
-  changes, where a miss costs money, and `plan-author` (Fable, medium effort) drafts plans for `/fable-plan`. Drafting
+  changes, where a miss costs money, and `plan-author` (Fable, medium effort) drafts plans. Drafting
   against a fixed template is structured generation, not adversarial reasoning, so it goes to Fable as the chosen
   specialist; the adversarial weight sits with the reviewer.

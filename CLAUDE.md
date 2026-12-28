@@ -63,7 +63,7 @@ The live checkout is what `/setup-toolkit` links into `~/.claude` (hooks, rules,
 Copy these when adding the same kind of file:
 
 - A hook and its test: `hooks/gh-block.sh` (header says why, what it matches, known gaps and that it fails closed; bash 3.2) with `tools/gh-block/test-gh-block.sh` (runs the hook under `HOOK_SHELL` with a temp `HOME`, one line per deny or pass case).
-- A skill: `skills/archive-index/SKILL.md` (a `description` that says when to run it, `disable-model-invocation`, input, numbered steps, output).
+- A skill: `skills/audit-repo/SKILL.md` (a `description` that says when to run it, `disable-model-invocation`, input, numbered steps, output).
 - A knowledge-base doc: `docs/09-structural-context.md` (scope line, the pattern, choosing between options, anti-patterns, case study, sources).
 
 ## Key Paths
