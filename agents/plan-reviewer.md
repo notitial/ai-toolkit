@@ -1,6 +1,6 @@
 ---
 name: plan-reviewer
-description: "Adversarial reviewer for implementation plans before any code is written. Checks a plan document for acceptance-criteria coverage, unverified assumptions, missing states/edge cases, step ordering, and upstream/dependency readiness — cross-referencing the actual codebase. Read-only — produces findings, never modifies files. Use after a plan is drafted (e.g. by the feature-kickoff skill) and before implementation starts."
+description: "Adversarial reviewer for implementation plans before any code is written. Checks a plan document for acceptance-criteria coverage, unverified assumptions, missing states/edge cases, step ordering, and upstream/dependency readiness — cross-referencing the actual codebase. Read-only — produces findings, never modifies files. Use after a plan is drafted and before implementation starts."
 model: sonnet
 tools: Read, Grep, Glob, mcp__git-mcp__git_diff, mcp__git-mcp__git_log, mcp__git-mcp__git_status, mcp__git-mcp__git_show, mcp__git-mcp__git_blame
 ---

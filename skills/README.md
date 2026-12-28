@@ -32,10 +32,6 @@ Answers the automatic Claude review on a PR in a repo that runs the kit (`.githu
 
 Adds the opt-in iOS and Android build, test and lint tools from [tools/build-kit/](../tools/build-kit/README.md) to the current repo. Copies the kit into `tools/build-kit/` with a VERSION stamp, writes `.build-kit.json` (the allow-lists) from what it detects and what the user answers, adds the `ios` and `android` entries to `.mcp.json` and the named-tool permissions to `.claude/settings.json` (never a wildcard), and opens the PR; the exact diffs of the two files are shown first and wait for the user's go. Also upgrades an existing copy by diff. Run from the target repo.
 
-### [/eta](eta/SKILL.md)
-
-Reports where the current task stands and a grounded ETA, backed by a global learning KB at `~/.claude/.eta/` that improves as real durations are recorded. Produces a progress overview, a completion table (mirrors the ticket's structure when one is in scope, else done/remaining), and an ETA with a range and its basis; `/eta close` reconciles the actual duration back into the record so estimates sharpen over time. Run from any session.
-
 ### [/review-page](review-page/SKILL.md)
 
 Builds one throwaway local HTML page that shows two or more real options as rendered previews side by side (up to four per row, each in its own frame at a phone, tablet or laptop width, light or dark, scaled to fit or shown at 100%), with a recommendation, Pick buttons, notes, a "Your picks" list and one fixed JSON block to paste back. The kit is one script, [review-page/kit.js](review-page/kit.js), and the example page is in [the skill](review-page/SKILL.md); a session writes a small page under `.archive/review/` that holds only the spec and loads the kit from the installed skill by its full path, then opens it in Chrome. The page is never published, has no tests and is deleted freely. Also starts from plain phrases such as "show me the options side by side", "UI drafts to pick from" or "mockups before a build"; a brief for a UI choice names the skill and never describes a layout.
@@ -44,11 +40,7 @@ Builds one throwaway local HTML page that shows two or more real options as rend
 
 Installed globally alongside the skills above; they work together across a feature's lifecycle:
 
-- **[/feature-kickoff](feature-kickoff/SKILL.md)** — scaffolds a multi-session feature workspace (`.archive/<ticket>/`: STATE.md, plan.md with an Execution order section, handoff/ and review/ buses) and delegates the plan draft to `/fable-plan` (which reviews it); two modes (user-mode interactive, agent-mode structure-from-known). Plans and structures only — never authorizes execution
-- **[/fable-plan](fable-plan/SKILL.md)** — drafts (or re-drafts) a workspace's `plan.md` by spawning the `plan-author` agent (on Fable), writes it, then runs the plan-reviewer loop and persists the verdict; the one shared plan-authoring implementation, used standalone or via feature-kickoff Step 4. Writes only `.archive/<ticket>/plan.md` — never STATE.md, code, a ledger row, or a lock
 - **[/handover](handover/SKILL.md)** — generates a handover doc to continue work in a fresh session or report back to an orchestrator
-- **[/review-gate](review-gate/SKILL.md)** — routes a change to the right reviewer slate (code-reviewer always; payments/security reviewers by files touched) and writes a consolidated go/no-go
-- **[/archive-index](archive-index/SKILL.md)** — summarizes and indexes a feature's `.archive` workspace when resuming work
 - **[/prep-compact](prep-compact/SKILL.md)** — pre-compaction triage: capture state, ask what's next, recommend compact vs handover vs resume
 - **[/workspace-lock-protocol](workspace-lock-protocol/SKILL.md)** — the lock's detailed rules, loaded on demand so the always-on `workspace-lock` rule can stay short: which lock id to use (a shared slug for an open team, a per-session id when working alone), when a lock is yours to take, how a worker in another repo finds the team's lock, and what to do while waiting for it
 

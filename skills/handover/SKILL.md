@@ -11,7 +11,7 @@ Produce a handover document that gives a fresh conversation — or an orchestrat
 
 ## Modes
 
-- **Bus mode** — work lives under an `.archive/<ticket>/` workspace (created by `/feature-kickoff`). Writes a fixed-schema status doc into `handoff/` and updates `STATE.md`, so the orchestrator and `/archive-index` can find and parse it.
+- **Bus mode** — work lives under an `.archive/<ticket>/` workspace. Writes a fixed-schema status doc into `handoff/` and updates `STATE.md`, so the orchestrator can find and parse it.
 - **General mode** — no ticket workspace. Writes a freeform handover to `.archive/<slug>-handover.md`.
 
 Use bus mode if an `.archive/<ticket>/` workspace exists or the user names a ticket; otherwise general mode.
@@ -77,9 +77,8 @@ Write `.archive/<ticket-slug>/handoff/<role>-status.md` (create `handoff/` if mi
 
 Then in `.archive/<ticket-slug>/STATE.md`: map this session's handoff `Status:` onto the canonical
 task vocabulary (`complete`→`done`, `partial`→`in-progress`, `blocked`→`blocked`; `partial` must land as
-`in-progress`, never be dropped) and update the task table; refresh the **Updated** date; fold any
-review-gate verdict into the **Review verdict:** header field; and add new open questions. This keeps
-the shared state authoritative.
+`in-progress`, never be dropped) and update the task table; refresh the **Updated** date; and add new open
+questions. This keeps the shared state authoritative.
 
 ## Step 3 (general mode): Write a freeform handover
 

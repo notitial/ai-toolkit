@@ -188,7 +188,7 @@ A review verdict that rests on a test, oracle, or live/E2E check is only as good
 1. **Oracle discrimination.** Trust a passing check only if it was demonstrated to **fail on the known-bad state** first. A check green on both the buggy and the fixed build — or keyed on the same instrumentation as the fix hypothesis — is non-discriminating and proves nothing. For user-visible symptoms, gate on the observed symptom, not on unit/instrumentation greens; state which symptom paths were exercised and which were not.
 2. **Ground-truth pre-flight before a NO-GO.** Do not block on a live/integration failure until you confirm the artifact under test is the current build, the client targets the intended host/env, and the process/infra is healthy — a live failure that looks like a code defect is often an env/build artifact. An unconfirmed live failure is *inconclusive*, not a NO-GO.
 
-These guard the two verification failure modes — false-green (a wrong fix that passes every check) and false-blocker (a NO-GO that stalls authorized work). See [15-failure-patterns.md](15-failure-patterns.md) for the failure-mode detail and the `review-gate` skill for the verdict template that enforces them.
+These guard the two verification failure modes — false-green (a wrong fix that passes every check) and false-blocker (a NO-GO that stalls authorized work). See [15-failure-patterns.md](15-failure-patterns.md) for the failure-mode detail.
 
 ## Choosing Review Scale
 

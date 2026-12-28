@@ -62,8 +62,8 @@ works around it on purpose, the same stance as the hooks in [ADR 0011](0011-shel
 - **The rule.** `rules/workspace-lock.md` is installed globally but does nothing unless the workspace is armed. Where
   it applies, agents acquire in the background before their first mutation and wait for `ACQUIRED`, re-run
   `acquire --eta` to extend a long job, and release when done. Arming is user-triggered only, so an agent never arms
-  itself. The `STATE.md` Authorizations ledger stays in this repo; any arm step supplied elsewhere must meet the
-  risk-topic exception in [rules/workflow.md](../../rules/workflow.md).
+  itself. This repo keeps the rule for the `STATE.md` Authorizations ledger, not a template for it; any arm step
+  supplied elsewhere must meet the risk-topic exception in [rules/workflow.md](../../rules/workflow.md).
 - **Expiry and prompted clear (amended 2026-10-26, reworked 2026-11-19).** No lock stays held for good. A lock is
   stale once `now > max(ETA, seen) + grace` (default 30 minutes), so a holder that keeps working never looks stale and
   there is no separate heartbeat verb. Another session may then run `clear`; the guard turns a plain call on a stale
