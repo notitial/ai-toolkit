@@ -62,18 +62,8 @@ A review/fix loop needs a terminal state that is not "escalate." This is load-be
 - **At the cap / a 2nd consecutive NO-GO / a regression, decide — don't loop:** ship the reachable-and-verified part with the finding filed as a release-gated follow-up, revert the wave, or ask one scoped question with a named default. An escalation doc listing ways to keep fixing is not a terminal state.
 
 ## Verification by Tracing
-Before proposing or finalizing a code change, trace the runtime behavior through the actual code paths — don't rely on passing lint/tsc/tests alone.
-
-For control-flow changes (navigation, routing, request handling, scheduled jobs):
-- How does execution reach the changed code? (each entry point: a call, a redirect, an event, a retry)
-- What runs next at the destination, and in what order?
-- What async operations could override the intended result?
-
-For state changes:
-- What other code reads or writes this state?
-- Are there race conditions between sync and async updates?
-
-If you can't describe the full execution path from trigger to outcome using specific line numbers, you haven't verified the change.
+Passing checks don't show that a change is reached or that its result lasts. When a change affects control flow or shared state, follow it through the code from each trigger to the outcome, including what else reads or writes that state and any async work that could override the result.
+Stop once the path is clear (Verify in proportion, engineering-defaults.md).
 
 ## Fixing a Failure
 A bug, a failed check or a review finding is evidence about the design, not a request for a patch where it showed. Aim for less code to write and maintain, not more.
